@@ -91,7 +91,11 @@ button{font-family:inherit;cursor:pointer}
 #scope{position:absolute;inset:0;background:radial-gradient(circle at 50% 50%,transparent 0,transparent 28vh,#000 28.3vh);display:none}
 #scope:before{content:"";position:absolute;left:0;right:0;top:50%;height:2px;background:#000}
 #scope:after{content:"";position:absolute;top:0;bottom:0;left:50%;width:2px;background:#000}
-#pausehint{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.45);font-size:30px;pointer-events:auto;cursor:pointer}
+#pausehint{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.6);pointer-events:auto;cursor:pointer}
+#pausehint .pbox{background:rgba(20,22,30,.9);border:3px solid #000;border-radius:12px;padding:20px 28px;min-width:380px;box-shadow:0 5px 0 rgba(0,0,0,.45)}
+#pausehint .ptitle{font-size:26px;text-align:center;margin-bottom:12px;color:#ffd23f}
+table.ctl td{padding:5px 10px;font-size:15px;border-top:1px solid rgba(255,255,255,.12)}
+table.ctl td:first-child{color:#ffd23f;white-space:nowrap}
 #scoreboard{position:absolute;left:50%;top:90px;transform:translateX(-50%);width:min(620px,92vw);font-size:15px}
 table{width:100%;border-collapse:collapse}
 th{text-align:left;color:#ffd23f;font-size:13px;padding:3px 6px}
@@ -169,7 +173,12 @@ td.n,th.n{text-align:right}
   <div id="notices" class="t"></div>
   <div id="pingtxt"></div>
   <div id="scoreboard" class="panel hidden"><table><thead><tr><th>PLAYER</th><th class="n">KILLS</th><th class="n">DEATHS</th><th class="n">STREAK</th></tr></thead><tbody id="sbBody"></tbody></table></div>
-  <div id="pausehint" class="hidden t">CLICK TO PLAY</div>
+  <div id="pausehint" class="hidden t"><div class="pbox"><div class="ptitle">PAUSED — CLICK TO RESUME</div><table class="ctl">
+<tr><td>WASD</td><td>Move</td></tr><tr><td>Shift</td><td>Sprint</td></tr><tr><td>Space</td><td>Jump</td></tr>
+<tr><td>Mouse</td><td>Aim</td></tr><tr><td>Left click</td><td>Shoot</td></tr><tr><td>Right click</td><td>Aim down sights</td></tr>
+<tr><td>R</td><td>Reload</td></tr><tr><td>1 / 2 / Scroll</td><td>Primary / Secondary</td></tr><tr><td>Q / E</td><td>Use side items</td></tr>
+<tr><td>Tab</td><td>Scoreboard</td></tr><tr><td>- / =</td><td>Mouse sensitivity</td></tr><tr><td>M</td><td>Mute</td></tr>
+</table></div></div>
 </div>
 
 <div id="lobby" class="hidden">
