@@ -18,6 +18,7 @@ const FILES = {
   '/game.js': ['game.js', 'text/javascript; charset=utf-8'],
   '/shared.js': ['shared.js', 'text/javascript; charset=utf-8'],
   '/models.js': ['models.js', 'text/javascript; charset=utf-8'],
+  '/config.js': ['config.js', 'text/javascript; charset=utf-8'],
   '/audio.js': ['audio.js', 'text/javascript; charset=utf-8'],
 };
 const THREE_DIR = path.join(__dirname, 'node_modules', 'three', 'build');

@@ -256,6 +256,7 @@ function viewBasis() {
 // ------------------------------------------------------------------ networking
 function wsUrl() {
   if (QS.get('server')) return QS.get('server');
+  if (window.BK_SERVER) return window.BK_SERVER;
   return (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host;
 }
 function send(o) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
