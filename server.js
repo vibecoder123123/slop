@@ -76,7 +76,7 @@ function newPlayer(ws, name, loadout) {
     kills: 0, deaths: 0, streak: 0, bestStreak: 0, deployed: false,
     loadout: S.sanitizeLoadout(loadout),
     lastShot: { p: 0, s: 0 }, itemCd: [0, 0], adrenUntil: 0,
-    respawnAt: 0, protUntil: 0, lastDmg: 0, hist: [], msgCount: 0, msgWindow: 0,
+    respawnAt: 0, protUntil: 0, lastDmg: 0, lastAct: Date.now(), hist: [], msgCount: 0, msgWindow: 0,
   };
   players.set(p.id, p);
   return p;
@@ -377,6 +377,7 @@ wss.on('connection', (ws) => {
       return;
     }
     if (!me) return;
+    if (m.t === 'act' || m.t === 'deploy' || m.t === 'shoot' || m.t === 'item') me.lastAct = Date.now();
     switch (m.t) {
       case 'deploy': deploy(me, m.loadout); break;
       case 'st':
@@ -397,6 +398,13 @@ wss.on('connection', (ws) => {
   });
   ws.on('error', () => {});
 });
+const IDLE_MS = (Number(process.env.IDLE_MINUTES) || 5) * 60 * 1000;
+setInterval(() => {
+  const t = Date.now();
+  for (const p of players.values()) {
+    if (p.ws && t - p.lastAct > IDLE_MS) { send(p, { t: 'kicked' }); try { p.ws.close(); } catch {} }
+  }
+}, 15000);
 setInterval(() => {
   for (const ws of wss.clients) {
     if (!ws.isAlive) { ws.terminate(); continue; }

@@ -74,6 +74,7 @@ for (const b of MAP.boxes) {
 }
 
 // ------------------------------------------------------------------ state
+let noReconnect = false, lastActSent = 0;
 let ws = null, connected = false, myId = 0, reconnectTimer = 0, reconnectDelay = 1000, started = false;
 let clockOffset = Date.now() - performance.now();
 const estNow = () => performance.now() + clockOffset;
@@ -259,6 +260,8 @@ function wsUrl() {
   if (window.BK_SERVER) return window.BK_SERVER;
   return (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host;
 }
+function noteActivity() { const t = performance.now(); if (t - lastActSent > 20000) { lastActSent = t; send({ t: 'act' }); } }
+for (const ev of ['keydown', 'mousedown', 'mousemove', 'wheel']) document.addEventListener(ev, noteActivity, { passive: true });
 function send(o) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
 function connect() {
   clearTimeout(reconnectTimer);
@@ -273,7 +276,7 @@ function connect() {
   const hostName = wsUrl().replace(/^wss?:\/\//, '').split('/')[0];
   ws.onclose = (ev) => {
     connected = false; goLobbyState();
-    if (started) {
+    if (started && !noReconnect) {
       scheduleReconnect();
       $('conn').textContent = 'Cannot reach ' + hostName + ' (code ' + (ev && ev.code) + ') — server may be waking up (wait ~1 min) or blocked by the network. Retrying…';
     }
@@ -319,6 +322,7 @@ function onMsg(m) {
     case 'denied': if (m.why === 'wait') sfx.deny(); if (!me.alive && document.pointerLockElement) document.exitPointerLock(); break;
     case 'pong': ping = Math.round(performance.now() - m.c); break;
     case 'leave': removeRemote(m.id, false); break;
+    case 'kicked': noReconnect = true; $('conn').classList.remove('hidden'); $('conn').textContent = 'Disconnected for inactivity — refresh the page to rejoin'; break;
     case 'full': $('conn').classList.remove('hidden'); $('conn').textContent = 'Server full — try again soon'; break;
   }
 }
