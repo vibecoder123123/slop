@@ -1,2 +1,2 @@
-// Game server address. Leave empty if the page is served by the server itself.
-window.BK_SERVER = 'wss://slop-ckhp.onrender.com';
+// Game server address. Leave empty when the page is served by the game server itself (Railway).
+window.BK_SERVER = '';
