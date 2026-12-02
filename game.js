@@ -13,9 +13,10 @@ const DEG = Math.PI / 180;
 
 // ------------------------------------------------------------------ save data (coins + unlocks live in this browser)
 const SAVE_KEY = 'blockkills.v1';
-const defSave = () => ({ name: '', coins: 0, owned: { carbine: 1, pistol: 1, medkit: 1 }, loadout: { p: 'carbine', s: 'pistol', i1: 'medkit', i2: null }, sens: 1, stats: { kills: 0, deaths: 0, best: 0 } });
+const defXh = () => ({ color: '#ffffff', size: 8, gap: 6, thick: 2, opacity: 100, outline: true, dot: false, tstyle: false });
+const defSave = () => ({ name: '', coins: 0, owned: { carbine: 1, pistol: 1, medkit: 1 }, loadout: { p: 'carbine', s: 'pistol', i1: 'medkit', i2: null }, sens: 1, crosshair: defXh(), stats: { kills: 0, deaths: 0, best: 0 } });
 let save = defSave();
-try { const s = JSON.parse(localStorage.getItem(SAVE_KEY) || '{}'); save = Object.assign(defSave(), s); save.owned = Object.assign({ carbine: 1, pistol: 1, medkit: 1 }, s.owned || {}); save.loadout = sanitizeLoadout(save.loadout); save.stats = Object.assign({ kills: 0, deaths: 0, best: 0 }, s.stats || {}); } catch {}
+try { const s = JSON.parse(localStorage.getItem(SAVE_KEY) || '{}'); save = Object.assign(defSave(), s); save.owned = Object.assign({ carbine: 1, pistol: 1, medkit: 1 }, s.owned || {}); save.loadout = sanitizeLoadout(save.loadout); save.stats = Object.assign({ kills: 0, deaths: 0, best: 0 }, s.stats || {}); save.crosshair = Object.assign(defXh(), s.crosshair || {}); } catch {}
 function persist() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch {} }
 // make sure the equipped loadout is owned
 for (const k of ['p', 's', 'i1', 'i2']) if (save.loadout[k] && !save.owned[save.loadout[k]]) save.loadout[k] = k === 'p' ? 'carbine' : k === 's' ? 'pistol' : null;
@@ -733,7 +734,7 @@ document.addEventListener('keydown', (e) => {
   if (e.code === 'Tab') { e.preventDefault(); if (started) { $('scoreboard').classList.remove('hidden'); rosterShown = -1; refreshBoards(); } }
   if (e.code === 'KeyM') { notice(toggleMute() ? 'Muted' : 'Sound on'); }
   if (!started) return;
-  if (!me.alive) { if ((e.code === 'Enter' || e.code === 'Space') && !e.repeat) { e.preventDefault(); deployNow(); } return; }
+  if (!me.alive) { if (!$('xhModal').classList.contains('hidden')) return; if ((e.code === 'Enter' || e.code === 'Space') && !e.repeat) { e.preventDefault(); deployNow(); } return; }
   if (!locked) return;
   if (e.code === 'Digit1') switchTo('p');
   else if (e.code === 'Digit2') switchTo('s');
@@ -894,6 +895,43 @@ function frame() {
   sendState(t);
   renderer.render(scene, camera);
 }
+
+// ------------------------------------------------------------------ crosshair editor
+function drawCrosshair(canvas, c) {
+  const x = canvas.getContext('2d'), w = canvas.width, cx = w / 2, cy = w / 2;
+  x.clearRect(0, 0, w, w);
+  x.globalAlpha = c.opacity / 100;
+  const t = c.thick, g = c.gap, L = c.size;
+  const segs = [];
+  if (!c.tstyle) segs.push([cx - t / 2, cy - g - L, t, L]);
+  segs.push([cx - t / 2, cy + g, t, L], [cx - g - L, cy - t / 2, L, t], [cx + g, cy - t / 2, L, t]);
+  if (c.dot) segs.push([cx - 1.5, cy - 1.5, 3, 3]);
+  if (c.outline) { x.fillStyle = '#000'; for (const s of segs) x.fillRect(Math.round(s[0]) - 1, Math.round(s[1]) - 1, Math.round(s[2]) + 2, Math.round(s[3]) + 2); }
+  x.fillStyle = c.color;
+  for (const s of segs) x.fillRect(Math.round(s[0]), Math.round(s[1]), Math.round(s[2]), Math.round(s[3]));
+  x.globalAlpha = 1;
+}
+function applyCrosshair() { drawCrosshair($('xhCanvas'), save.crosshair); drawCrosshair($('xhPreview'), save.crosshair); }
+function syncXhUi() {
+  const c = save.crosshair;
+  $('xhColor').value = c.color;
+  for (const [id, k] of [['xhSize', 'size'], ['xhGap', 'gap'], ['xhThick', 'thick'], ['xhOpacity', 'opacity']]) { $(id).value = c[k]; $(id + 'V').textContent = c[k]; }
+  $('xhOutline').checked = c.outline; $('xhDot').checked = c.dot; $('xhT').checked = c.tstyle;
+}
+for (const col of ['#ffffff', '#00ff66', '#00e5ff', '#ffe600', '#ff3b30', '#ff4dff']) {
+  const sw = document.createElement('span'); sw.className = 'sw'; sw.style.background = col;
+  sw.addEventListener('click', () => { save.crosshair.color = col; persist(); syncXhUi(); applyCrosshair(); });
+  $('xhSwatches').appendChild(sw);
+}
+$('xhColor').addEventListener('input', (e) => { save.crosshair.color = e.target.value; persist(); applyCrosshair(); });
+for (const [id, k] of [['xhSize', 'size'], ['xhGap', 'gap'], ['xhThick', 'thick'], ['xhOpacity', 'opacity']])
+  $(id).addEventListener('input', (e) => { save.crosshair[k] = Number(e.target.value); $(id + 'V').textContent = e.target.value; persist(); applyCrosshair(); });
+for (const [id, k] of [['xhOutline', 'outline'], ['xhDot', 'dot'], ['xhT', 'tstyle']])
+  $(id).addEventListener('change', (e) => { save.crosshair[k] = e.target.checked; persist(); applyCrosshair(); });
+$('xhReset').addEventListener('click', () => { save.crosshair = defXh(); persist(); syncXhUi(); applyCrosshair(); });
+$('xhBtn').addEventListener('click', () => { syncXhUi(); applyCrosshair(); $('xhModal').classList.remove('hidden'); });
+$('xhClose').addEventListener('click', () => $('xhModal').classList.add('hidden'));
+syncXhUi(); applyCrosshair();
 
 // ------------------------------------------------------------------ boot
 function startGame() {

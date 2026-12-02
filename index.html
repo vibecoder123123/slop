@@ -37,11 +37,7 @@ button{font-family:inherit;cursor:pointer}
 #killfeed div.me{border-color:#ffd23f}
 @keyframes kf{from{transform:translateX(40px);opacity:0}}
 #crosshair{position:absolute;left:50%;top:50%;width:0;height:0}
-#crosshair i{position:absolute;background:#fff;box-shadow:0 0 0 1px #000}
-#crosshair i:nth-child(1){left:-1px;top:-14px;width:2px;height:8px}
-#crosshair i:nth-child(2){left:-1px;top:6px;width:2px;height:8px}
-#crosshair i:nth-child(3){top:-1px;left:-14px;height:2px;width:8px}
-#crosshair i:nth-child(4){top:-1px;left:6px;height:2px;width:8px}
+#crosshair canvas{position:absolute;left:-48px;top:-48px;width:96px;height:96px}
 #hitmarker{position:absolute;left:50%;top:50%;width:30px;height:30px;margin:-15px;opacity:0;transition:opacity .15s}
 #hitmarker:before,#hitmarker:after{content:"";position:absolute;left:14px;top:-2px;width:3px;height:34px;background:#fff;box-shadow:0 0 0 1px #000;transform:rotate(45deg)}
 #hitmarker:after{transform:rotate(-45deg)}
@@ -103,6 +99,17 @@ td{padding:4px 6px;border-top:1px solid rgba(255,255,255,.12)}
 tr.me td{color:#ffd23f}
 td.n,th.n{text-align:right}
 
+/* crosshair editor */
+#xhModal{position:fixed;inset:0;z-index:20;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.6)}
+#xhModal .box{background:rgba(20,22,30,.98);width:min(640px,94vw);display:grid;grid-template-columns:200px 1fr;gap:18px}
+#xhPreviewWrap{background:linear-gradient(135deg,#5aa84a,#3f7f35);border:3px solid #000;border-radius:10px;display:flex;align-items:center;justify-content:center;height:200px}
+#xhPreviewWrap canvas{width:192px;height:192px}
+.xrow{display:flex;align-items:center;gap:10px;margin:7px 0;font-size:13px}
+.xrow label{width:90px;color:#ccd}
+.xrow input[type=range]{flex:1}
+.xrow em{width:30px;font-style:normal;text-align:right;color:#ffd23f}
+.sw{width:26px;height:26px;border-radius:6px;border:3px solid #000;cursor:pointer;display:inline-block;margin-right:4px}
+#xhModal h2{margin:0 0 6px;font-size:20px;color:#ffd23f}
 /* lobby */
 #lobby{position:fixed;inset:0;display:flex;flex-direction:column;padding:16px 22px;background:linear-gradient(rgba(10,12,20,.55),rgba(10,12,20,.8))}
 .lbTop{display:flex;align-items:center;justify-content:space-between}
@@ -152,7 +159,7 @@ td.n,th.n{text-align:right}
   <div id="timer" class="t">5:00</div>
   <div id="topstats" class="t"><span id="hKills">0</span> KILLS &nbsp;·&nbsp; STREAK <span id="hStreak">0</span></div>
   <div id="killfeed" class="t"></div>
-  <div id="crosshair"><i></i><i></i><i></i><i></i></div>
+  <div id="crosshair"><canvas id="xhCanvas" width="96" height="96"></canvas></div>
   <div id="hitmarker"></div>
   <div id="dmgnums" class="t"></div>
   <div id="hurtdir"></div>
@@ -185,7 +192,7 @@ td.n,th.n{text-align:right}
   <div class="lbTop">
     <h1>BLOCK KILLS</h1>
     <div id="lbTimer">--</div>
-    <div id="lbCoins">🪙 0</div>
+    <div style="display:flex;gap:14px;align-items:center"><button id="xhBtn" class="btn" style="font-size:16px;padding:8px 16px">🎯 CROSSHAIR</button><div id="lbCoins">🪙 0</div></div>
   </div>
   <div class="lbMain">
     <div class="panel">
@@ -206,6 +213,24 @@ td.n,th.n{text-align:right}
   </div>
 </div>
 
+<div id="xhModal" class="hidden">
+  <div class="panel box">
+    <div><div id="xhPreviewWrap"><canvas id="xhPreview" width="96" height="96"></canvas></div>
+      <button id="xhReset" class="btn" style="width:100%;margin-top:12px;font-size:15px;padding:8px;background:#c4281c;box-shadow:0 5px 0 #7a1810">RESET</button></div>
+    <div>
+      <h2>CROSSHAIR</h2>
+      <div class="xrow"><label>Color</label><input type="color" id="xhColor"><span id="xhSwatches"></span></div>
+      <div class="xrow"><label>Length</label><input type="range" id="xhSize" min="1" max="20"><em id="xhSizeV"></em></div>
+      <div class="xrow"><label>Gap</label><input type="range" id="xhGap" min="0" max="20"><em id="xhGapV"></em></div>
+      <div class="xrow"><label>Thickness</label><input type="range" id="xhThick" min="1" max="6"><em id="xhThickV"></em></div>
+      <div class="xrow"><label>Opacity</label><input type="range" id="xhOpacity" min="20" max="100"><em id="xhOpacityV"></em></div>
+      <div class="xrow"><label>Outline</label><input type="checkbox" id="xhOutline"></div>
+      <div class="xrow"><label>Center dot</label><input type="checkbox" id="xhDot"></div>
+      <div class="xrow"><label>T-style</label><input type="checkbox" id="xhT"></div>
+      <button id="xhClose" class="btn" style="width:100%;margin-top:10px;font-size:18px;padding:10px">DONE</button>
+    </div>
+  </div>
+</div>
 <div id="menu">
   <div class="box">
     <h1>BLOCK KILLS</h1>
