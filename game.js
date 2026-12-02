@@ -270,7 +270,14 @@ function connect() {
     send({ t: 'join', name: save.name, loadout: activeLoadout });
   };
   ws.onmessage = (ev) => { let m; try { m = JSON.parse(ev.data); } catch { return; } onMsg(m); };
-  ws.onclose = () => { const was = connected; connected = false; goLobbyState(); if (started) scheduleReconnect(); };
+  const hostName = wsUrl().replace(/^wss?:\/\//, '').split('/')[0];
+  ws.onclose = (ev) => {
+    connected = false; goLobbyState();
+    if (started) {
+      scheduleReconnect();
+      $('conn').textContent = 'Cannot reach ' + hostName + ' (code ' + (ev && ev.code) + ') — server may be waking up (wait ~1 min) or blocked by the network. Retrying…';
+    }
+  };
   ws.onerror = () => {};
 }
 function scheduleReconnect() {
