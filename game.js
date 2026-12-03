@@ -531,7 +531,7 @@ function setSecret(on) {
   vm.visible = !on; // no gun in hand while secret mode is on
   if (on) { mouseDown = false; ads = false; }
 }
-const secCd = { spear: 0, mace: 0, wind: 0 }, secTotal = { spear: 1500, mace: 1100, wind: 1300 };
+const secCd = { spear: 0, mace: 0, wind: 0 }, secTotal = { spear: 1500, mace: 700, wind: 1300 };
 const mvm = new THREE.Group(); camera.add(mvm); mvm.visible = false; mvm.scale.setScalar(0.5);
 let mvmKind = '', swingT = 0;
 function buildMelee(kind) {

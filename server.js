@@ -342,7 +342,7 @@ function explode(g) {
 const SECRET_CODE = String(process.env.SECRET_CODE || 'ningle').toLowerCase();
 const MELEE = {
   spear: { reach: 4.2, cd: 650 },
-  mace: { reach: 3.4, cd: 1100 },
+  mace: { reach: 6, cd: 700 },
 };
 function handleMelee(p, m) {
   if (!p.secret || p.state !== 'alive' || phase !== 'active') return;
@@ -366,8 +366,14 @@ function handleMelee(p, m) {
     const cx = q.x - ox, cy = q.y + 0.9 - oy, cz = q.z - oz;
     const proj = cx * d[0] + cy * d[1] + cz * d[2];
     if (proj < 0 || proj > def.reach + 0.4) continue;
+    const dd = Math.hypot(cx, cy, cz) || 1;
+    if (k === 'mace' && proj / dd > 0.4 && dd <= def.reach) { // mace auto-aims: anyone in a wide cone in front of you
+      const hl = S.rayWorld(boxes, ox, oy, oz, cx / dd, cy / dd, cz / dd, dd - 0.3);
+      if (hl < 0 && dd < bt) { bt = dd; best = q; }
+      continue;
+    }
     const px = cx - proj * d[0], py = cy - proj * d[1], pz = cz - proj * d[2];
-    if (Math.hypot(px, py, pz) > 0.95) continue;
+    if (Math.hypot(px, py, pz) > (k === 'mace' ? 1.7 : 0.95)) continue; // mace has a generous hit cone
     const dist = Math.hypot(cx, cy, cz);
     const hit = S.rayWorld(boxes, ox, oy, oz, cx / dist, cy / dist, cz / dist, dist - 0.3);
     if (hit >= 0) continue;
@@ -375,8 +381,8 @@ function handleMelee(p, m) {
   }
   let smash = 0;
   if (k === 'mace') {
-    const fall = p.fall || 0;
-    if (fall > 1.2) { smash = fall; p.peakY = p.y; p.fall = 0; }
+    const fall = Math.max(p.fall || 0, t - (p.landAt || 0) < 400 ? p.landFall || 0 : 0); // still counts for a moment after you land
+    if (fall > 0.8) { smash = fall; p.peakY = p.y; p.fall = 0; }
   }
   if (!cont) broadcast({ t: 'swing', id: p.id, k, hit: best ? 1 : 0, sm: smash > 0 ? 1 : 0 });
   if (!best) return;
@@ -384,7 +390,7 @@ function handleMelee(p, m) {
   let dmg;
   if (k === 'spear') dmg = 24 + Math.min(18, p.spd || 0) / 18 * 26;       // faster = harder lunge
   else if (smash > 0) dmg = 28 + Math.min(smash, 16) * 9;                  // minecraft-style: damage grows with the fall
-  else dmg = 14;
+  else dmg = 20;
   if (smash > 0) {
     broadcast({ t: 'wburst', x: r2(best.x), y: r2(best.y + 0.2), z: r2(best.z), big: 1 });
     send(p, { t: 'kb', vx: 0, vy: 7, vz: 0 }); // bounce off the hit
@@ -608,6 +614,7 @@ wss.on('connection', (ws) => {
           me.lastSt = now;
           if (bad) { send(me, { t: 'tp', x: me.x, y: me.y, z: me.z }); break; }
           me.spd = hd / el;
+          if (Math.abs(ny - me.y) < 0.004 && me.peakY - ny > 0.8) { me.landFall = me.peakY - ny; me.landAt = now; }
           if (Math.abs(ny - me.y) < 0.004 || me.peakY === undefined) me.peakY = ny;       // standing still vertically = grounded
           else if (ny > me.peakY) me.peakY = ny;
           me.fall = Math.max(0, me.peakY - ny);
