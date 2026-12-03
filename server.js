@@ -370,8 +370,9 @@ const wss = new WebSocketServer({ server, maxPayload: 8192, perMessageDeflate: f
 wss.on('connection', (ws) => {
   let me = null;
   ws.isAlive = true;
-  ws.on('pong', () => { ws.isAlive = true; });
+  ws.on('pong', () => { ws.isAlive = true; ws.missed = 0; });
   ws.on('message', (raw) => {
+    ws.isAlive = true; ws.missed = 0; // any traffic proves the link is alive
     let m;
     try { m = JSON.parse(raw); } catch { return; }
     if (!m || typeof m.t !== 'string') return;
@@ -430,7 +431,7 @@ setInterval(() => {
 }, 15000);
 setInterval(() => {
   for (const ws of wss.clients) {
-    if (!ws.isAlive) { ws.terminate(); continue; }
+    if (!ws.isAlive && (ws.missed = (ws.missed || 0) + 1) >= 3) { ws.terminate(); continue; }
     ws.isAlive = false;
     try { ws.ping(); } catch {}
   }
