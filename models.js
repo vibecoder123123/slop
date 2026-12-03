@@ -16,9 +16,9 @@ function box(w, h, d, mat, x = 0, y = 0, z = 0) {
 
 // ------------------------------------------------------------------ guns (barrel points down -Z)
 const CYL = new THREE.CylinderGeometry(1, 1, 1, 12);
-function cyl(r, len, mat, x = 0, y = 0, z = 0) { // cylinder lying along Z
-  const m = new THREE.Mesh(CYL, mat);
-  m.scale.set(r, len, r); m.rotation.x = Math.PI / 2; m.position.set(x, y, z);
+function cyl(r, len, mat, x = 0, y = 0, z = 0) { // blocky "cylinder": square-section bar along Z
+  const m = new THREE.Mesh(BOX, mat);
+  m.scale.set(r * 1.8, r * 1.8, len); m.position.set(x, y, z);
   return m;
 }
 export function makeGunModel(def, view = false, key = '') {
@@ -107,19 +107,7 @@ export function makeGunModel(def, view = false, key = '') {
     }
     default: g.add(box(0.06, 0.09, L * 0.6, body, 0, 0, -L * 0.3)); break;
   }
-  if (view) {
-    for (const ch of g.children) if (ch.userData.stock) ch.visible = false;
-    const sleeve = lambert(0x0d69ac), skin = lambert(0xf5cd30);
-    const rh = box(0.08, 0.08, 0.1, skin, 0, -0.1, -L * 0.08);
-    g.add(rh);
-    const fa = box(0.095, 0.095, 0.5, sleeve, 0.03, -0.19, L * 0.32); fa.rotation.x = -0.4; g.add(fa);   // right sleeve
-    const cuff = box(0.1, 0.1, 0.05, lambert(0x084a7a), 0.02, -0.14, L * 0.12); cuff.rotation.x = -0.4; g.add(cuff);
-    if (def.kind !== 'pistol') {
-      const sx = def.kind === 'shotgun' ? -L * 0.52 : def.kind === 'sniper' ? -L * 0.5 : -L * 0.6;
-      g.add(box(0.085, 0.085, 0.1, skin, 0, -0.06, sx));                                              // support hand
-      const lf = box(0.09, 0.09, 0.45, sleeve, -0.06, -0.15, sx + 0.28); lf.rotation.x = -0.25; lf.rotation.y = 0.18; g.add(lf);
-    }
-  }
+  if (view) for (const ch of g.children) if (ch.userData.stock) ch.visible = false;
   g.userData.muzzle = new THREE.Vector3(0, 0.015, tip.z);
   return g;
 }
