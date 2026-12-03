@@ -53,6 +53,8 @@ let phase = 'active';
 let phaseEnds = Date.now() + ROUND_MS;
 let grenades = [];
 let nextGid = 1;
+let winds = [];
+let nextWindId = 1;
 let rosterDirty = true;
 let lastRoster = 0;
 
@@ -107,7 +109,7 @@ function endRound() {
     send(p, { t: 'roundEnd', top, rank, kills: p.kills, deaths: p.deaths, best: p.bestStreak, bonus: rank ? bonusFor(rank) : 0, endsAt: phaseEnds });
     p.state = 'lobby'; p.streak = 0; p.shield = 0; p.respawnAt = phaseEnds;
   }
-  grenades = [];
+  grenades = []; winds = [];
   broadcast({ t: 'phase', phase, endsAt: phaseEnds, ...mapInfo() });
   rosterDirty = true;
 }
@@ -115,7 +117,7 @@ function startRound(rotate = true) {
   phase = 'active';
   phaseEnds = Date.now() + ROUND_MS;
   if (rotate) { mapIndex = nextMapIndex(); MAP = S.getMap(mapIndex); boxes = MAP.boxes; spawns = MAP.spawns; }
-  grenades = [];
+  grenades = []; winds = [];
   for (const p of players.values()) {
     p.kills = 0; p.deaths = 0; p.streak = 0; p.bestStreak = 0; p.deployed = false; p.respawnAt = 0; p.state = 'lobby';
   }
@@ -329,6 +331,117 @@ function explode(g) {
 }
 
 
+// ------------------------------------------------------------------ ningle cheat code: wind charge, mace, spear
+const HPS = S.MAX_HP / 20; // Minecraft numbers are out of 20 HP
+const NING = { WIND_CD: 500, MACE_CD: 1000, SPEAR_CD: 700, WIND_SPEED: 24, WIND_LIFE: 3, WIND_R: 3, WIND_POWER: 20,
+  MACE_BASE: 6 * HPS, MACE_REACH: 3.2, SMASH_MIN: 1.5, SMASH_R: 3.5, SMASH_POWER: 13,
+  SPEAR_DMG: 4 * HPS, SPEAR_REACH: 5, SPEAR_CONE: 0.8 };
+const unit = (d) => {
+  if (!Array.isArray(d) || d.length !== 3) return null;
+  const x = Number(d[0]), y = Number(d[1]), z = Number(d[2]);
+  if (![x, y, z].every(Number.isFinite)) return null;
+  const l = Math.hypot(x, y, z);
+  return l < 0.01 ? null : [x / l, y / l, z / l];
+};
+function knock(q, v) {
+  if (q.bot) { q.vx += v[0]; q.vy += v[1]; q.vz += v[2]; q.onGround = false; }
+  else send(q, { t: 'kb', v: v.map(r2) });
+}
+// push every living player (bots too) away from a point; `skip` is a list of players to leave alone
+function gust(x, y, z, radius, power, skip) {
+  broadcast({ t: 'gust', x: r2(x), y: r2(y), z: r2(z), r: radius });
+  for (const q of players.values()) {
+    if (q.state !== 'alive' || (skip && skip.includes(q))) continue;
+    const cx = q.x, cy = q.y + 0.9, cz = q.z;
+    const dx = cx - x, dy = cy - y, dz = cz - z, d = Math.hypot(dx, dy, dz);
+    if (d >= radius) continue;
+    if (d > 0.4) {
+      const hit = S.rayWorld(boxes, x, y, z, dx / d, dy / d, dz / d, d - 0.2);
+      if (hit >= 0) continue;
+    }
+    let nx = d < 0.05 ? 0 : dx / d, ny = d < 0.05 ? 1 : dy / d, nz = d < 0.05 ? 0 : dz / d;
+    ny += 0.45; const l = Math.hypot(nx, ny, nz); nx /= l; ny /= l; nz /= l;
+    const k = power * Math.max(0.2, 1 - d / radius);
+    knock(q, [nx * k, ny * k, nz * k]);
+  }
+}
+function stepWinds(dt) {
+  const keep = [];
+  for (const w of winds) {
+    w.life -= dt;
+    const dist = NING.WIND_SPEED * dt;
+    let t = S.rayWorld(boxes, w.x, w.y, w.z, w.dx, w.dy, w.dz, dist);
+    let hitP = false;
+    for (const q of players.values()) {
+      if (q.state !== 'alive' || q === w.owner) continue;
+      const h = S.hitPlayer(w.x, w.y, w.z, w.dx, w.dy, w.dz, q.x, q.y, q.z);
+      if (h && h.t <= dist && (t < 0 || h.t < t)) { t = h.t; hitP = true; }
+    }
+    if (t >= 0 || w.life <= 0 || w.y < -2) {
+      const k = t >= 0 ? Math.max(0, t - 0.15) : dist;
+      gust(w.x + w.dx * k, w.y + w.dy * k, w.z + w.dz * k, NING.WIND_R, NING.WIND_POWER);
+      continue;
+    }
+    w.x += w.dx * dist; w.y += w.dy * dist; w.z += w.dz * dist;
+    keep.push(w);
+  }
+  winds = keep;
+}
+// how many blocks the player has fallen (0 unless currently dropping)
+function fallBlocks(p) {
+  const t = Date.now();
+  let top = p.y;
+  for (const h of p.hist) if (t - h.t < 2500 && h.y > top) top = h.y;
+  const prev = p.hist.length > 4 ? p.hist[p.hist.length - 5].y : p.y;
+  return p.y < prev - 0.2 ? top - p.y : 0;
+}
+function meleeTarget(p, d, reach, cone) {
+  const ex = p.x, ey = p.y + S.P.EYE, ez = p.z;
+  let best = null, bd = 1e9;
+  for (const q of players.values()) {
+    if (q === p || q.state !== 'alive') continue;
+    const dx = q.x - ex, dy = q.y + 0.9 - ey, dz = q.z - ez, dist = Math.hypot(dx, dy, dz);
+    if (dist - 0.5 > reach || dist < 0.01) continue;
+    if ((dx * d[0] + dy * d[1] + dz * d[2]) / dist < cone) continue;
+    if (dist > 0.6 && S.rayWorld(boxes, ex, ey, ez, dx / dist, dy / dist, dz / dist, dist - 0.4) >= 0) continue;
+    if (dist < bd) { bd = dist; best = q; }
+  }
+  return best;
+}
+function smashBonus(b) {
+  return (Math.min(b, 3) * 4 + Math.min(Math.max(b - 3, 0), 5) * 2 + Math.max(b - 8, 0)) * HPS;
+}
+function handleNing(p, m) {
+  if (!p.ningle || p.state !== 'alive' || phase !== 'active') return;
+  const d = unit(m.d);
+  if (!d) return;
+  const t = Date.now();
+  p.ncd = p.ncd || { w: 0, m: 0, s: 0 };
+  p.protUntil = 0;
+  if (m.k === 'w') {
+    if (t < p.ncd.w) return;
+    p.ncd.w = t + NING.WIND_CD;
+    winds.push({ id: nextWindId++, owner: p, x: p.x + d[0] * 0.8, y: p.y + S.P.EYE + d[1] * 0.8, z: p.z + d[2] * 0.8, dx: d[0], dy: d[1], dz: d[2], life: NING.WIND_LIFE });
+  } else if (m.k === 'm') {
+    if (t < p.ncd.m) return;
+    p.ncd.m = t + NING.MACE_CD;
+    const q = meleeTarget(p, d, NING.MACE_REACH, 0.5);
+    if (!q) return;
+    const blocks = fallBlocks(p);
+    if (blocks > NING.SMASH_MIN) {
+      damage(q, p, NING.MACE_BASE + smashBonus(blocks), false, 'mace');
+      gust(q.x, q.y + 0.9, q.z, NING.SMASH_R, NING.SMASH_POWER, [p, q]);
+      send(p, { t: 'smash', f: r2(blocks) });
+    } else damage(q, p, NING.MACE_BASE, false, 'mace');
+  } else if (m.k === 's') {
+    if (t < p.ncd.s) return;
+    p.ncd.s = t + NING.SPEAR_CD;
+    const q = meleeTarget(p, d, NING.SPEAR_REACH, NING.SPEAR_CONE);
+    if (q) damage(q, p, NING.SPEAR_DMG, false, 'spear');
+  }
+}
+
+
 // ------------------------------------------------------------------ bots (just for fun: no coins, no streaks, no ranking)
 const BOT_TARGET = process.env.BOTS !== undefined ? Number(process.env.BOTS) : 6; // total players to aim for; each real player replaces one bot
 const BOT_NAMES = ['Rex', 'Blocky', 'Noob', 'Pixel', 'Tank', 'Ziggy', 'Brick', 'Lego', 'Turbo', 'Dummy', 'Chunk', 'Stud'];
@@ -434,7 +547,7 @@ function tick() {
     // nobody here: hold a fresh full round so the first arrival never joins a half-spent clock
     if (phase === 'break') startRound(false);
     phaseEnds = t + ROUND_MS;
-    grenades = [];
+    grenades = []; winds = [];
     return;
   }
   if (t >= phaseEnds) { if (phase === 'active') endRound(); else startRound(); }
@@ -448,6 +561,7 @@ function tick() {
   }
   if (phase === 'active') botsThink(t, dt);
   stepGrenades(dt);
+  stepWinds(dt);
   const ps = [];
   for (const p of players.values()) {
     if (p.state !== 'alive') continue;
@@ -458,7 +572,8 @@ function tick() {
     ps.push([p.id, r2(p.x), r2(p.y), r2(p.z), r2(p.yaw), r2(p.pitch), Math.ceil(p.hp), Math.ceil(p.shield), p.streak, p.loadout[p.cw === 's' ? 's' : 'p'], fl]);
   }
   const gs = grenades.map((g) => [g.id, r2(g.x), r2(g.y), r2(g.z)]);
-  broadcast({ t: 's', st: t, ps, gs });
+  const wc = winds.map((w) => [w.id, r2(w.x), r2(w.y), r2(w.z)]);
+  broadcast({ t: 's', st: t, ps, gs, wc });
   if (rosterDirty && t - lastRoster > 400) sendRoster();
   else if (t - lastRoster > 3000) sendRoster();
 }
@@ -518,6 +633,8 @@ wss.on('connection', (ws) => {
         break;
       case 'shoot': handleShoot(me, m); break;
       case 'item': handleItem(me, m); break;
+      case 'ningle': me.ningle = m.on !== false; break;
+      case 'ning': handleNing(me, m); break;
       case 'ping': send(me, { t: 'pong', c: m.c }); break;
     }
   } catch (e) { console.error('msg error', e); } });

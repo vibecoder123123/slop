@@ -278,6 +278,49 @@ function viewBasis() {
   _f.set(0, 0, -1).applyQuaternion(_q); _r.set(1, 0, 0).applyQuaternion(_q); _u.set(0, 1, 0).applyQuaternion(_q);
 }
 
+// ------------------------------------------------------------------ ningle cheat code (type "ningle"): C wind charge, V spear, 3 mace
+let ningBuf = '', maceHeld = false, kbUntil = 0, swingT = 0, spearT = 0;
+const ningCd = { w: 0, m: 0, s: 0 };
+const windMeshes = new Map();
+const windGeo = new THREE.SphereGeometry(0.22, 10, 8);
+const windMat = new THREE.MeshBasicMaterial({ color: 0xcfefff, transparent: true, opacity: 0.85 });
+const box3 = (w, h, d, c, x, y, z) => { const m = new THREE.Mesh(BOXGEO, new THREE.MeshLambertMaterial({ color: c })); m.scale.set(w, h, d); m.position.set(x, y, z); return m; };
+const maceVm = new THREE.Group();
+maceVm.add(box3(0.06, 0.06, 0.62, 0x6b4a2b, 0, 0, 0), box3(0.2, 0.2, 0.2, 0x8a8f99, 0, 0, -0.34), box3(0.24, 0.07, 0.07, 0x555a63, 0, 0, -0.34), box3(0.07, 0.24, 0.07, 0x555a63, 0, 0, -0.34));
+maceVm.position.set(0.3, -0.25, -0.55); maceVm.visible = false; vm.add(maceVm);
+const spearVm = new THREE.Group();
+spearVm.add(box3(0.04, 0.04, 1.5, 0x6b4a2b, 0, 0, 0), box3(0.07, 0.07, 0.3, 0xd7e3ee, 0, 0, -0.85));
+spearVm.position.set(0.2, -0.2, -0.3); spearVm.visible = false; vm.add(spearVm);
+function ningUnlocked() { return !!save.ningle; }
+function toggleNingle() {
+  save.ningle = !save.ningle; persist();
+  send({ t: 'ningle', on: save.ningle });
+  if (!save.ningle) setMace(false);
+  notice(save.ningle ? 'NINGLE: [C] wind charge · [V] spear · [3] mace' : 'Ningle off', '#9ef');
+  sfx.tier();
+}
+function setMace(on) {
+  if (on && !(save.ningle && me.alive)) return;
+  maceHeld = on; reloading = false; ads = false;
+  if (on) sfx.click();
+}
+function knockMe(v) {
+  me.vx = clamp(me.vx + v[0], -26, 26); me.vz = clamp(me.vz + v[2], -26, 26); me.vy = clamp(me.vy + v[1], -20, 20);
+  me.onGround = false; kbUntil = performance.now() + 650;
+}
+function ningAct(k) {
+  if (!ningUnlocked() || !me.alive || !locked) return;
+  const now = performance.now();
+  if (now < ningCd[k]) return;
+  viewBasis();
+  const d = [r3(_f.x), r3(_f.y), r3(_f.z)];
+  if (k === 'w') { ningCd.w = now + 500; kick = Math.min(1.5, kick + 0.5); sfx.click(); }
+  else if (k === 'm') { if (!maceHeld) return; ningCd.m = now + 1000; swingT = 0.3; }
+  else { ningCd.s = now + 700; spearT = 0.25; if (sprinting) knockMe([_f.x * 10, 0, _f.z * 10]); }
+  send({ t: 'ning', k, d });
+  protUntil = 0;
+}
+
 // ------------------------------------------------------------------ networking
 function wsUrl() {
   if (QS.get('server')) return QS.get('server');
@@ -326,6 +369,7 @@ function onMsg(m) {
       setRoster(m.roster);
       for (const id of [...remotes.keys()]) removeRemote(id, false);
       $('conn').classList.add('hidden');
+      if (save.ningle) send({ t: 'ningle', on: true });
       goLobbyState();
       break;
     case 's': onSnapshot(m); break;
@@ -346,6 +390,9 @@ function onMsg(m) {
     case 'tier': showBanner(m.at + ' KILL STREAK', m.name.toUpperCase() + ' unlocked'); sfx.tier(); break;
     case 'fx': onFx(m); break;
     case 'boom': onBoom(m); break;
+    case 'kb': knockMe(m.v); break;
+    case 'smash': me.vy = 7.5; me.onGround = false; shake = Math.max(shake, 0.35); sfx.boom(); notice('SMASH! ' + Math.round(m.f) + ' blocks', '#ffd23f'); break;
+    case 'gust': onGust(m); break;
     case 'itemok': sfx.item(); if (m.id === 'medkit') notice('+45 HP', '#4cd964'); break;
     case 'roundEnd': onRoundEnd(m); break;
     case 'denied': if (m.why === 'wait') sfx.deny(); if (!me.alive && document.pointerLockElement) document.exitPointerLock(); break;
@@ -382,6 +429,14 @@ function onSnapshot(m) {
     gm.position.set(g[1], g[2], g[3]);
   }
   for (const [id, gm] of grenadeMeshes) if (!gseen.has(id)) { scene.remove(gm); grenadeMeshes.delete(id); }
+  const wseen = new Set();
+  for (const w of (m.wc || [])) {
+    wseen.add(w[0]);
+    let wm = windMeshes.get(w[0]);
+    if (!wm) { wm = new THREE.Mesh(windGeo, windMat); scene.add(wm); windMeshes.set(w[0], wm); }
+    wm.position.set(w[1], w[2], w[3]);
+  }
+  for (const [id, wm] of windMeshes) if (!wseen.has(id)) { scene.remove(wm); windMeshes.delete(id); }
 }
 function onSpawn(m) {
   me.x = m.x; me.y = m.y; me.z = m.z; me.vx = me.vy = me.vz = 0; me.onGround = true;
@@ -390,7 +445,7 @@ function onSpawn(m) {
   protUntil = performance.now() + m.prot;
   slot = 'p';
   ammo.p = WEAPONS[activeLoadout.p].mag; ammo.s = WEAPONS[activeLoadout.s].mag;
-  reloading = false; switchT = 0.3; fireCd = 0.2; ads = false; adsT = 0; mouseDown = false; firedClick = false;
+  reloading = false; switchT = 0.3; fireCd = 0.2; ads = false; adsT = 0; mouseDown = false; firedClick = false; maceHeld = false; swingT = spearT = 0;
   itemEnd[0] = itemEnd[1] = 0; radarUntil = 0;
   setViewGun(activeLoadout.p);
   $('lobby').classList.add('hidden');
@@ -455,7 +510,7 @@ function onHurt(m) {
 function onKillFeed(m) {
   const feed = $('killfeed');
   const d = document.createElement('div');
-  const wname = m.w === 'grenade' ? '💣' : (WEAPONS[m.w] ? WEAPONS[m.w].name : '');
+  const wname = m.w === 'grenade' ? '💣' : m.w === 'mace' ? '🔨 Mace' : m.w === 'spear' ? '🔱 Spear' : (WEAPONS[m.w] ? WEAPONS[m.w].name : '');
   d.textContent = m.self ? m.vn + ' blew themselves up' : m.kn + '  [' + wname + ']' + (m.hs ? ' 🎯' : '') + '  ' + m.vn + (m.ks >= 3 ? '   🔥' + m.ks : '');
   if (m.k === myId || m.v === myId) d.className = 'me';
   feed.appendChild(d);
@@ -485,6 +540,12 @@ function onFx(m) {
   }
   const dist = Math.hypot(m.o[0] - me.x, m.o[2] - me.z);
   if (w && dist < 90) sfx.shot(w.kind, clamp(1 - dist / 90, 0.05, 0.7));
+}
+function onGust(m) {
+  spawnBurst(m.x, m.y, m.z, [0xcfefff, 0xffffff, 0x9fd8ff], 16, 9, 0.18);
+  const d = Math.hypot(m.x - me.x, m.y - me.y, m.z - me.z);
+  sfx.shot('shotgun', clamp(1 - d / 40, 0.05, 0.6));
+  if (d < 12) shake = Math.max(shake, 0.25 * (1 - d / 12));
 }
 function onBoom(m) {
   spawnExplosion(m.x, m.y, m.z);
@@ -749,13 +810,13 @@ document.addEventListener('mousemove', (e) => {
 });
 document.addEventListener('mousedown', (e) => {
   if (!locked) return;
-  if (e.button === 0) mouseDown = true;
-  if (e.button === 2) ads = true;
+  if (e.button === 0) { if (maceHeld) ningAct('m'); else mouseDown = true; }
+  if (e.button === 2 && !maceHeld) ads = true;
 });
 document.addEventListener('mouseup', (e) => { if (e.button === 0) mouseDown = false; if (e.button === 2) ads = false; });
 document.addEventListener('contextmenu', (e) => e.preventDefault());
 addEventListener('blur', () => { mouseDown = false; ads = false; for (const k in keys) keys[k] = false; });
-document.addEventListener('wheel', (e) => { if (locked && me.alive) switchTo(slot === 'p' ? 's' : 'p'); }, { passive: true });
+document.addEventListener('wheel', (e) => { if (locked && me.alive) { setMace(false); } if (locked && me.alive) switchTo(slot === 'p' ? 's' : 'p'); }, { passive: true });
 let capsPrev = false;
 function capsToggle(e) { // Caps Lock toggles aim down sights (works on Mac and Windows)
   if (e.code !== 'CapsLock' || !e.getModifierState) return;
@@ -766,14 +827,21 @@ document.addEventListener('keyup', capsToggle);
 document.addEventListener('keydown', (e) => {
   capsToggle(e);
   if (e.target && e.target.tagName === 'INPUT') { if (e.code === 'Enter') startGame(); return; }
+  if (!e.repeat && e.key && e.key.length === 1) {
+    ningBuf = (ningBuf + e.key.toLowerCase()).slice(-6);
+    if (ningBuf === 'ningle') { ningBuf = ''; toggleNingle(); return; }
+  }
   keys[e.code] = true;
   if (e.code === 'Tab') { e.preventDefault(); if (started) { $('scoreboard').classList.remove('hidden'); rosterShown = -1; refreshBoards(); } }
   if (e.code === 'KeyM') { notice(toggleMute() ? 'Muted' : 'Sound on'); }
   if (!started) return;
   if (!me.alive) { if (!$('xhModal').classList.contains('hidden')) return; if ((e.code === 'Enter' || e.code === 'Space') && !e.repeat) { e.preventDefault(); deployNow(); } return; }
   if (!locked) return;
-  if (e.code === 'Digit1') switchTo('p');
-  else if (e.code === 'Digit2') switchTo('s');
+  if (e.code === 'Digit1') { setMace(false); switchTo('p'); }
+  else if (e.code === 'Digit2') { setMace(false); switchTo('s'); }
+  else if (e.code === 'Digit3') setMace(!maceHeld);
+  else if (e.code === 'KeyC') ningAct('w');
+  else if (e.code === 'KeyV') ningAct('s');
   else if (e.code === 'KeyR') startReload();
   else if (e.code === 'KeyQ') useItem(0);
   else if (e.code === 'KeyE') useItem(1);
@@ -861,8 +929,9 @@ function updateMe(dt) {
   let wz = -Math.cos(me.yaw) * fw - Math.sin(me.yaw) * st;
   const l = Math.hypot(wx, wz); if (l > 1) { wx /= l; wz /= l; }
   const hasIn = (fw !== 0 || st !== 0);
-  const ctl = me.onGround ? (hasIn ? 26 : 48) : 2.5; // snappy start/stop on the ground, floaty in the air
-  if (me.onGround && !hasIn) { me.vx = 0; me.vz = 0; } // instant stop, no ice sliding
+  const knocked = performance.now() < kbUntil;
+  const ctl = knocked ? 0.9 : me.onGround ? (hasIn ? 26 : 48) : 2.5; // snappy start/stop on the ground, floaty in the air
+  if (me.onGround && !hasIn && !knocked) { me.vx = 0; me.vz = 0; } // instant stop, no ice sliding
   me.vx += (wx * speed - me.vx) * Math.min(1, ctl * dt);
   me.vz += (wz * speed - me.vz) * Math.min(1, ctl * dt);
   if (me.onGround) { me.vy = Math.max(me.vy, -1); if (keys.Space && locked) { me.vy = MOVE.JUMP; me.onGround = false; } }
@@ -873,7 +942,7 @@ function updateMe(dt) {
   const hs = Math.hypot(me.vx, me.vz);
   if (me.onGround && hs > 2) { stepT -= dt * (hs / 6); if (stepT <= 0) { stepT = 0.38; sfx.step(); } }
   // shooting
-  if (locked && switchT <= 0) {
+  if (locked && switchT <= 0 && !maceHeld) {
     const want = mouseDown && (w.auto || !firedClick);
     if (want && fireCd <= 0 && !reloading && !(sprinting && false)) {
       if (ammo[slot] > 0) {
@@ -902,6 +971,12 @@ function updateMe(dt) {
   vm.position.set(0.2 * (1 - adsT) + Math.sin(time * 9) * 0.004 * Math.min(1, hs / 6), -0.2 + adsT * 0.04 - rp * 0.1 - swp * 0.35 + bob * 0.5 - (sprinting ? 0.04 : 0), -0.45 + adsT * 0.12 + kick * 0.05);
   vm.rotation.set(kick * 0.08 - rp * 0.7 + (sprinting ? 0.25 : 0), (sprinting ? 0.4 : 0), (sprinting ? -0.2 : 0) + rp * 0.2);
   if (flashT > 0) { flashT -= dt; if (flashT <= 0 && flash) flash.visible = false; }
+  if (vmGun) vmGun.visible = !maceHeld;
+  maceVm.visible = maceHeld;
+  if (swingT > 0) { swingT -= dt; const k = Math.sin((1 - Math.max(0, swingT) / 0.3) * Math.PI); maceVm.rotation.x = -0.3 - k * 1.3; maceVm.position.z = -0.55 - k * 0.15; }
+  else { maceVm.rotation.x = -0.3; maceVm.position.z = -0.55; }
+  if (spearT > 0) { spearT -= dt; const k = Math.sin((1 - Math.max(0, spearT) / 0.25) * Math.PI); spearVm.visible = true; spearVm.position.z = -0.3 - k * 0.7; }
+  else spearVm.visible = false;
   const rb = $('reloadbar');
   if (reloading) { rb.style.opacity = 1; rb.firstChild.style.width = (1 - reloadT / reloadTotal) * 100 + '%'; } else rb.style.opacity = 0;
   // regen of shake
