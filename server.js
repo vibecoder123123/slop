@@ -97,7 +97,7 @@ function sendRoster() {
 function endRound() {
   phase = 'break';
   phaseEnds = Date.now() + BREAK_MS;
-  const list = [...players.values()].filter((p) => p.deployed || p.kills > 0 || p.deaths > 0);
+  const list = [...players.values()].filter((p) => !p.bot && (p.deployed || p.kills > 0 || p.deaths > 0));
   list.sort((a, b) => b.kills - a.kills || a.deaths - b.deaths || b.bestStreak - a.bestStreak);
   const top = list.slice(0, 8).map((p) => [p.name, p.kills, p.deaths, p.bestStreak]);
   const bonusFor = (rank) => (rank === 1 ? 150 : rank === 2 ? 100 : rank === 3 ? 60 : 20);
@@ -176,7 +176,7 @@ function kill(v, a, wid, hs) {
   const lost = v.streak;
   v.streak = 0; v.hp = 0; v.shield = 0;
   v.respawnAt = t + S.RESPAWN_MS;
-  if (a !== v) {
+  if (a !== v && !a.bot && !v.bot) {
     a.kills++; a.streak++;
     a.bestStreak = Math.max(a.bestStreak, a.streak);
     const parts = [['Kill', 15]];
@@ -248,7 +248,7 @@ function handleShoot(p, m) {
       if (h && h.t < bt) { bt = h.t; best = { q, head: h.head }; }
     }
     if (best) {
-      const dmg = w.dmg * (best.head ? w.head : 1) * S.falloff(w, bt);
+      const dmg = w.dmg * (best.head ? w.head : 1) * S.falloff(w, bt) * (p.bot ? 0.7 : 1);
       const e = agg.get(best.q) || { dmg: 0, head: false };
       e.dmg += dmg; e.head = e.head || best.head;
       agg.set(best.q, e);
@@ -328,6 +328,99 @@ function explode(g) {
   }
 }
 
+
+// ------------------------------------------------------------------ bots (just for fun: no coins, no streaks, no ranking)
+const BOT_TARGET = process.env.BOTS !== undefined ? Number(process.env.BOTS) : 6; // total players to aim for; each real player replaces one bot
+const BOT_NAMES = ['Rex', 'Blocky', 'Noob', 'Pixel', 'Tank', 'Ziggy', 'Brick', 'Lego', 'Turbo', 'Dummy', 'Chunk', 'Stud'];
+const BOT_KITS = [['carbine', 'pistol'], ['smg', 'pistol'], ['shotgun', 'pistol'], ['ar', 'revolver'], ['carbine', 'machinepist'], ['smg', 'revolver']];
+const realCount = () => { let n = 0; for (const p of players.values()) if (!p.bot) n++; return n; };
+function addBot() {
+  const used = new Set([...players.values()].map((p) => p.name));
+  const nm = BOT_NAMES.filter((n) => !used.has('BOT ' + n));
+  const kit = BOT_KITS[Math.floor(Math.random() * BOT_KITS.length)];
+  const p = newPlayer(null, 'BOT ' + (nm.length ? nm[Math.floor(Math.random() * nm.length)] : Math.floor(Math.random() * 99)), { p: kit[0], s: kit[1], i1: 'medkit', i2: null });
+  p.bot = true; p.vx = p.vy = p.vz = 0; p.onGround = true;
+  p.ai = { tgt: 0, reactAt: 0, strafe: 1, strafeT: 0, burstEnd: 0, pauseEnd: 0, lx: 0, lz: 0, stuckT: 0, wx: 0, wz: 0, wT: 0 };
+  p.respawnAt = Date.now() + 800 + Math.random() * 2500;
+  rosterDirty = true;
+}
+function syncBots() {
+  const real = realCount();
+  const want = real > 0 ? Math.max(0, BOT_TARGET - real) : 0;
+  const bots = [...players.values()].filter((p) => p.bot);
+  for (let i = bots.length; i < want; i++) addBot();
+  if (bots.length > want) {
+    bots.sort((a, b) => (a.state === 'alive') - (b.state === 'alive')); // drop dead ones first
+    for (const b of bots.slice(0, bots.length - want)) { players.delete(b.id); broadcast({ t: 'leave', id: b.id }); }
+    rosterDirty = true;
+  }
+}
+function botsThink(t, dt) {
+  for (const b of players.values()) {
+    if (!b.bot) continue;
+    if (b.state !== 'alive') { if (b.state === 'lobby' && t >= b.respawnAt) deploy(b, b.loadout); continue; }
+    const A = b.ai, w = S.WEAPONS[b.loadout.p];
+    const ex = b.x, ey = b.y + S.P.EYE, ez = b.z;
+    // target: nearest living real player, else nearest bot
+    let tg = null, td = 1e9;
+    for (const q of players.values()) {
+      if (q === b || q.state !== 'alive') continue;
+      const d = Math.hypot(q.x - b.x, q.z - b.z) + (q.bot ? 40 : 0);
+      if (d < td) { td = d; tg = q; }
+    }
+    let dx = 0, dz = 0, dist = 0, los = false;
+    if (tg) {
+      dx = tg.x - b.x; dz = tg.z - b.z; dist = Math.hypot(dx, dz) || 0.01;
+      const ty = tg.y + 1.0, vx = dx, vy = ty - ey, vz = dz, vl = Math.hypot(vx, vy, vz) || 1;
+      const hit = S.rayWorld(boxes, ex, ey, ez, vx / vl, vy / vl, vz / vl, vl - 0.4);
+      los = hit < 0 && dist < 70;
+      if (A.tgt !== tg.id) { A.tgt = tg.id; A.reactAt = t + 450 + Math.random() * 350; }
+      if (!los) A.reactAt = Math.max(A.reactAt, t + 350);
+      // aim
+      const err = 0.022 + vl * 0.0009;
+      const ax = vx / vl + (Math.random() - 0.5) * err * 2, ay = vy / vl + (Math.random() - 0.5) * err * 2, az = vz / vl + (Math.random() - 0.5) * err * 2;
+      b.yaw = Math.atan2(-vx, -vz); b.pitch = clamp(Math.atan2(vy, Math.hypot(vx, vz)), -1.2, 1.2);
+      if (los && t >= A.reactAt && dist < Math.max(18, w.fe * 1.1)) {
+        if (t >= A.pauseEnd) {
+          if (!A.burstEnd || t > A.burstEnd) A.burstEnd = t + (w.auto ? 600 + Math.random() * 700 : 350 + Math.random() * 500);
+          const dirs = [];
+          for (let i = 0; i < w.pellets; i++) {
+            const sp = w.pellets > 1 ? 0.05 : 0;
+            dirs.push([ax + (Math.random() - 0.5) * sp * 2, ay + (Math.random() - 0.5) * sp * 2, az + (Math.random() - 0.5) * sp * 2]);
+          }
+          handleShoot(b, { s: 'p', o: [ex, ey, ez], d: dirs, ts: t });
+          if (t > A.burstEnd) { A.pauseEnd = t + 300 + Math.random() * 600; A.burstEnd = 0; }
+        }
+      }
+    }
+    // movement
+    A.strafeT -= dt; if (A.strafeT <= 0) { A.strafe = Math.random() < 0.5 ? -1 : 1; A.strafeT = 0.8 + Math.random() * 1.6; }
+    let mx = 0, mz = 0;
+    if (tg) {
+      const nx = dx / dist, nz = dz / dist;
+      const fwd = !los ? 1 : dist > 22 ? 1 : dist < 9 ? -0.7 : 0.1;
+      mx = nx * fwd + -nz * A.strafe * (los ? 0.9 : 0.2);
+      mz = nz * fwd + nx * A.strafe * (los ? 0.9 : 0.2);
+    } else {
+      A.wT -= dt; if (A.wT <= 0) { const a = Math.random() * 6.28; A.wx = Math.cos(a); A.wz = Math.sin(a); A.wT = 1 + Math.random() * 2; }
+      mx = A.wx; mz = A.wz;
+    }
+    const ml = Math.hypot(mx, mz) || 1;
+    const sp = 5.4;
+    b.vx = (mx / ml) * sp; b.vz = (mz / ml) * sp;
+    // jump when stuck against something
+    const moved = Math.hypot(b.x - A.lx, b.z - A.lz); A.lx = b.x; A.lz = b.z;
+    A.stuckT = moved < sp * dt * 0.3 ? A.stuckT + dt : 0;
+    if (b.onGround && A.stuckT > 0.2) { b.vy = S.MOVE.JUMP; A.stuckT = 0; if (Math.random() < 0.5) A.strafe = -A.strafe; }
+    b.vy -= S.MOVE.GRAV * dt;
+    S.moveAndCollide(b, dt, boxes);
+    b.x = clamp(b.x, -S.ARENA + 0.4, S.ARENA - 0.4); b.z = clamp(b.z, -S.ARENA + 0.4, S.ARENA - 0.4);
+    if (b.y < -5) { b.y = 0; }
+    if (t - b.lastDmg > 4000 && b.hp < S.MAX_HP) b.hp = Math.min(S.MAX_HP, b.hp + 8 * dt);
+    b.lastAct = t;
+  }
+}
+
 // ------------------------------------------------------------------ tick
 function tick() {
   const t = Date.now();
@@ -348,6 +441,7 @@ function tick() {
     p.hist.push({ t, x: p.x, y: p.y, z: p.z });
     if (p.hist.length > 40) p.hist.shift();
   }
+  if (phase === 'active') botsThink(t, dt);
   stepGrenades(dt);
   const ps = [];
   for (const p of players.values()) {
@@ -383,8 +477,9 @@ wss.on('connection', (ws) => {
     }
     if (m.t === 'join') {
       if (me) return;
-      if (players.size >= S.MAX_PLAYERS) { ws.send(JSON.stringify({ t: 'full' })); return; }
+      if (realCount() >= S.MAX_PLAYERS) { ws.send(JSON.stringify({ t: 'full' })); return; }
       me = newPlayer(ws, m.name, m.loadout);
+      syncBots();
       send(me, { t: 'welcome', id: me.id, st: Date.now(), phase, endsAt: phaseEnds, ...mapInfo(), roster: rosterList() });
       rosterDirty = true;
       return;
@@ -418,7 +513,7 @@ wss.on('connection', (ws) => {
     }
   });
   ws.on('close', () => {
-    if (me) { players.delete(me.id); broadcast({ t: 'leave', id: me.id }); rosterDirty = true; }
+    if (me) { players.delete(me.id); broadcast({ t: 'leave', id: me.id }); rosterDirty = true; syncBots(); }
   });
   ws.on('error', () => {});
 });
