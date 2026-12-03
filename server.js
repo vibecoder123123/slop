@@ -194,6 +194,16 @@ function kill(v, a, wid, hs) {
       send(a, { t: 'tier', name: tier.name, at: tier.at });
     }
   }
+  if (a !== v && !a.bot && v.bot) { // killing a bot adds to YOUR streak (buffs + streak bonus), but pays no coins and doesn't count for ranking
+    a.streak++;
+    a.bestStreak = Math.max(a.bestStreak, a.streak);
+    const tier = S.tierFor(a.streak);
+    if (tier && tier.at === a.streak) {
+      a.hp = Math.min(S.MAX_HP, a.hp + 25);
+      if (tier.over) { a.shield = Math.max(a.shield, tier.over); a.shieldExp = 0; }
+      send(a, { t: 'tier', name: tier.name, at: tier.at });
+    }
+  }
   if (a !== v && a.bot) { // bots build killstreaks too (buffs only, no coins, no ranking)
     a.streak = Math.min(a.streak + 1, 12);
     const tier = S.tierFor(a.streak);
