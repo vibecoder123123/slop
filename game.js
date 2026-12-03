@@ -756,7 +756,15 @@ document.addEventListener('mouseup', (e) => { if (e.button === 0) mouseDown = fa
 document.addEventListener('contextmenu', (e) => e.preventDefault());
 addEventListener('blur', () => { mouseDown = false; ads = false; for (const k in keys) keys[k] = false; });
 document.addEventListener('wheel', (e) => { if (locked && me.alive) switchTo(slot === 'p' ? 's' : 'p'); }, { passive: true });
+let capsPrev = false;
+function capsToggle(e) { // Caps Lock toggles aim down sights (works on Mac and Windows)
+  if (e.code !== 'CapsLock' || !e.getModifierState) return;
+  const on = e.getModifierState('CapsLock');
+  if (on !== capsPrev) { capsPrev = on; if (locked && me.alive) ads = !ads; }
+}
+document.addEventListener('keyup', capsToggle);
 document.addEventListener('keydown', (e) => {
+  capsToggle(e);
   if (e.target && e.target.tagName === 'INPUT') { if (e.code === 'Enter') startGame(); return; }
   keys[e.code] = true;
   if (e.code === 'Tab') { e.preventDefault(); if (started) { $('scoreboard').classList.remove('hidden'); rosterShown = -1; refreshBoards(); } }
@@ -808,7 +816,8 @@ function doShoot() {
   const w = W();
   viewBasis();
   const moving = Math.hypot(me.vx, me.vz) > 1.5;
-  const sp = w.spread * (adsT > 0.5 ? w.ads : 1) * (moving ? 1.4 : 1) * (me.onGround ? 1 : 2);
+  // spread is heavily reduced; snipers are pinpoint accurate
+  const sp = w.kind === 'sniper' ? 0 : w.spread * 0.3 * (adsT > 0.5 ? w.ads : 1) * (moving ? 1.25 : 1) * (me.onGround ? 1 : 1.6);
   const dirs = [];
   for (let i = 0; i < w.pellets; i++) {
     const a = Math.tan(sp * DEG) * Math.sqrt(Math.random()), ph = Math.random() * Math.PI * 2;
