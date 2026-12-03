@@ -348,8 +348,12 @@ function handleMelee(p, m) {
   if (!p.secret || p.state !== 'alive' || phase !== 'active') return;
   const k = m.k === 'mace' ? 'mace' : 'spear';
   const def = MELEE[k], t = Date.now();
-  if (t < (p['cd_' + k] || 0)) return;
-  p['cd_' + k] = t + def.cd * 0.9;
+  const cont = k === 'spear' && m.cont && t < (p.dashUntil || 0); // follow-up checks while a lunge is in progress
+  if (!cont) {
+    if (t < (p['cd_' + k] || 0)) return;
+    p['cd_' + k] = t + (k === 'spear' ? 1350 : def.cd * 0.9);
+    if (k === 'spear') { p.dashUntil = t + 500; p.dashHit = new Set(); }
+  }
   p.protUntil = 0;
   let d = (m.d || []).map(Number);
   if (d.length !== 3 || d.some((v) => !Number.isFinite(v))) return;
@@ -358,6 +362,7 @@ function handleMelee(p, m) {
   let best = null, bt = 1e9;
   for (const q of players.values()) {
     if (q === p || q.state !== 'alive') continue;
+    if (k === 'spear' && p.dashHit && p.dashHit.has(q.id)) continue; // one hit per lunge
     const cx = q.x - ox, cy = q.y + 0.9 - oy, cz = q.z - oz;
     const proj = cx * d[0] + cy * d[1] + cz * d[2];
     if (proj < 0 || proj > def.reach + 0.4) continue;
@@ -373,10 +378,11 @@ function handleMelee(p, m) {
     const fall = p.fall || 0;
     if (fall > 1.2) { smash = fall; p.peakY = p.y; p.fall = 0; }
   }
-  broadcast({ t: 'swing', id: p.id, k, hit: best ? 1 : 0, sm: smash > 0 ? 1 : 0 });
+  if (!cont) broadcast({ t: 'swing', id: p.id, k, hit: best ? 1 : 0, sm: smash > 0 ? 1 : 0 });
   if (!best) return;
+  if (k === 'spear' && p.dashHit) p.dashHit.add(best.id);
   let dmg;
-  if (k === 'spear') dmg = 24 + Math.min(10, p.spd || 0) / 10 * 22;       // faster = harder lunge
+  if (k === 'spear') dmg = 24 + Math.min(18, p.spd || 0) / 18 * 26;       // faster = harder lunge
   else if (smash > 0) dmg = 28 + Math.min(smash, 16) * 9;                  // minecraft-style: damage grows with the fall
   else dmg = 14;
   if (smash > 0) {

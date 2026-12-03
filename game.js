@@ -531,7 +531,7 @@ function setSecret(on) {
   vm.visible = !on; // no gun in hand while secret mode is on
   if (on) { mouseDown = false; ads = false; }
 }
-const secCd = { spear: 0, mace: 0, wind: 0 }, secTotal = { spear: 650, mace: 1100, wind: 1300 };
+const secCd = { spear: 0, mace: 0, wind: 0 }, secTotal = { spear: 1500, mace: 1100, wind: 1300 };
 const mvm = new THREE.Group(); camera.add(mvm); mvm.visible = false; mvm.scale.setScalar(0.5);
 let mvmKind = '', swingT = 0;
 function buildMelee(kind) {
@@ -555,22 +555,37 @@ function buildMelee(kind) {
   return g;
 }
 const meleeCache = {};
-function showMelee(kind) {
-  if (mvmKind !== kind) { while (mvm.children.length) mvm.remove(mvm.children[0]); meleeCache[kind] = meleeCache[kind] || buildMelee(kind); mvm.add(meleeCache[kind]); mvmKind = kind; }
-  mvm.visible = true; swingT = 0.001; vm.visible = false; // the gun is put away while swinging
+let holdT = 0, dashT = 0, dashDir = [0, 0], dashPing = 0;
+function setMvmKind(kind) {
+  if (mvmKind === kind) return;
+  while (mvm.children.length) mvm.remove(mvm.children[0]);
+  meleeCache[kind] = meleeCache[kind] || buildMelee(kind);
+  mvm.add(meleeCache[kind]); mvmKind = kind;
 }
+function showMelee(kind) { setMvmKind(kind); mvm.visible = true; swingT = 0.001; }
 function updateMelee(dt) {
-  if (swingT <= 0) return;
-  swingT += dt;
-  const dur = mvmKind === 'mace' ? 0.5 : 0.32, k = Math.min(1, swingT / dur);
-  if (mvmKind === 'spear') { // thrust forward
-    const z = -0.25 - Math.sin(k * Math.PI) * 0.6;
-    mvm.position.set(0.28, -0.22, z); mvm.rotation.set(0.04, 0.1, 0);
-  } else { // overhead slam
-    const a = -1.2 + Math.sin(Math.min(1, k * 1.15) * Math.PI) * 1.9;
-    mvm.position.set(0.3, -0.28 + Math.sin(k * Math.PI) * 0.1, -0.5); mvm.rotation.set(a * 0.8, 0, 0.15);
+  if (!secretOn || !me.alive) { mvm.visible = false; swingT = 0; holdT = 0; return; }
+  mvm.visible = true;
+  if (holdT > 0) { // spear held out in front for the whole dash
+    holdT -= dt; setMvmKind('spear');
+    mvm.position.set(0.22, -0.2, -0.75); mvm.rotation.set(0.03, 0.07, 0);
+    return;
   }
-  if (k >= 1) { swingT = 0; mvm.visible = false; vm.visible = !secretOn; }
+  if (swingT > 0) {
+    swingT += dt;
+    const dur = mvmKind === 'mace' ? 0.5 : 0.32, k = Math.min(1, swingT / dur);
+    if (mvmKind === 'spear') {
+      mvm.position.set(0.28, -0.22, -0.25 - Math.sin(k * Math.PI) * 0.6); mvm.rotation.set(0.04, 0.1, 0);
+    } else { // overhead slam
+      const a = -1.2 + Math.sin(Math.min(1, k * 1.15) * Math.PI) * 1.9;
+      mvm.position.set(0.3, -0.28 + Math.sin(k * Math.PI) * 0.1, -0.5); mvm.rotation.set(a * 0.8, 0, 0.15);
+    }
+    if (k >= 1) swingT = 0;
+    return;
+  }
+  // idle: the mace rests in your hand
+  setMvmKind('mace');
+  mvm.position.set(0.34, -0.36 + Math.sin(time * 1.8) * 0.012, -0.55); mvm.rotation.set(-0.45, 0, 0.14);
 }
 function secretReady() { return secretOn && me.alive && locked && phase === 'active'; }
 function doMelee(kind) {
@@ -580,8 +595,12 @@ function doMelee(kind) {
   secCd[kind] = now + secTotal[kind];
   viewBasis();
   send({ t: 'melee', k: kind, d: [r3(_f.x), r3(_f.y), r3(_f.z)] });
-  showMelee(kind); kick = kind === 'mace' ? 0.5 : 0.3; protUntil = 0;
-  sfx.click();
+  protUntil = 0; sfx.click();
+  if (kind === 'spear') { // minecraft-style lunge: charge forward with the spear out
+    const hl = Math.hypot(_f.x, _f.z) || 1;
+    dashDir = [_f.x / hl, _f.z / hl]; dashT = 0.4; holdT = 0.4; dashPing = 0.1; kick = 0.3;
+    if (me.onGround) { me.vy = 2.5; me.onGround = false; }
+  } else { showMelee(kind); kick = 0.5; }
 }
 function doWind() {
   if (!secretReady()) return;
@@ -988,8 +1007,13 @@ function updateMe(dt) {
   const l = Math.hypot(wx, wz); if (l > 1) { wx /= l; wz /= l; }
   const hasIn = (fw !== 0 || st !== 0);
   const ctl = me.onGround ? (hasIn ? 26 : 48) : 2.5; // snappy start/stop on the ground, floaty in the air
+  if (dashT > 0) { // spear lunge overrides movement for its duration
+    dashT -= dt; dashPing -= dt; me.vx = dashDir[0] * 17; me.vz = dashDir[1] * 17;
+    if (dashPing <= 0) { dashPing = 0.08; viewBasis(); send({ t: 'melee', k: 'spear', cont: 1, d: [r3(_f.x), r3(_f.y), r3(_f.z)] }); }
+  }
   kbT = Math.max(0, kbT - dt);
-  if (kbT > 0) { if (hasIn) { me.vx += wx * 6 * dt; me.vz += wz * 6 * dt; } } // knocked back: keep the momentum
+  if (dashT > 0) { /* velocity already set */ }
+  else if (kbT > 0) { if (hasIn) { me.vx += wx * 6 * dt; me.vz += wz * 6 * dt; } } // knocked back: keep the momentum
   else {
     if (me.onGround && !hasIn) { me.vx = 0; me.vz = 0; } // instant stop, no ice sliding
     me.vx += (wx * speed - me.vx) * Math.min(1, ctl * dt);
@@ -1002,6 +1026,8 @@ function updateMe(dt) {
   if (me.y < -3) { me.y = 0; me.vy = 0; }
   const hs = Math.hypot(me.vx, me.vz);
   if (me.onGround && hs > 2) { stepT -= dt * (hs / 6); if (stepT <= 0) { stepT = 0.38; sfx.step(); } }
+  // secret mode: the mace is always in hand, left click swings it like a sword
+  if (secretOn && locked && mouseDown && performance.now() >= secCd.mace) doMelee('mace');
   // shooting
   if (locked && switchT <= 0) {
     const want = !secretOn && mouseDown && (w.auto || !firedClick);
