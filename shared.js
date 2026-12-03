@@ -214,7 +214,7 @@ function genFortress() {
   for (const sx of [1, -1]) for (const sz of [1, -1]) {
     B.add(40 * sx, 0, 40 * sz, 12, 8, 12, STONE);
     for (const mx of [-5, 5]) for (const mz of [-5, 5]) B.add(40 * sx + mx, 8, 40 * sz + mz, 1.6, 1.2, 1.6, DARK);
-    B.stairs(40 * sx, 40 * sz, -sx, 0, 6, 16, 4, 0.5, 0.75, 0, DARK);
+    B.stairs(40 * sx, 44 * sz, -sx, 0, 6, 16, 4, 0.5, 0.75, 0, DARK); // beside the walkway, not under it (headroom)
   }
   B.add(0, 7.5, 40, 68, 0.5, 4, DARK); B.add(0, 7.5, -40, 68, 0.5, 4, DARK);
   B.add(40, 7.5, 0, 4, 0.5, 68, DARK); B.add(-40, 7.5, 0, 4, 0.5, 68, DARK);
@@ -287,7 +287,17 @@ function blockedAt(x, y, z, boxes) {
   return false;
 }
 // p: {x,y,z,vx,vy,vz,onGround}. Axis-separated move with auto step-up for stairs.
+// standing on something (feet at a surface under the footprint)? needed because with sub-stepping gravity can leave vy = 0 on the surface
+function supported(p, boxes) {
+  if (p.vy > 0) return false;
+  for (const b of boxes) {
+    if (p.x + P.HALF > b.minx + EPS && p.x - P.HALF < b.maxx - EPS && p.z + P.HALF > b.minz + EPS && p.z - P.HALF < b.maxz - EPS &&
+        p.y >= b.maxy - 0.03 && p.y <= b.maxy + 0.03) return true;
+  }
+  return false;
+}
 function moveStep(p, dt, boxes) {
+  if (!p.onGround && supported(p, boxes)) p.onGround = true;
   for (let ax = 0; ax < 2; ax++) {
     if (ax === 0) p.x += p.vx * dt; else p.z += p.vz * dt;
     for (const b of boxes) {
@@ -330,6 +340,7 @@ export function moveAndCollide(p, dt, boxes) {
   const n = Math.max(1, Math.ceil(dt / 0.016));
   const h = dt / n;
   for (let i = 0; i < n; i++) { moveStep(p, h, boxes); depenetrate(p, boxes); }
+  if (!p.onGround && supported(p, boxes)) p.onGround = true;
 }
 // server-side: is a claimed position inside solid geometry (beyond rounding)?
 export function embedded(x, y, z, boxes, tol = 0.12) {
