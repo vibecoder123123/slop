@@ -155,6 +155,7 @@ function deploy(p, loadout) {
 function damage(v, a, dmg, hs, wid) {
   const t = Date.now();
   if (v.state !== 'alive' || t < v.protUntil) return;
+  if (v.secret && ((v.fall || 0) > 1 || t < (v.landAt || 0) + 500)) return; // mace users are immune while dropping and for a moment after landing
   const at = S.tierFor(a.streak);
   if (at && a !== v) dmg *= at.dmg;
   const vt = S.tierFor(v.streak);
@@ -389,8 +390,8 @@ function handleMelee(p, m) {
   if (k === 'spear' && p.dashHit) p.dashHit.add(best.id);
   let dmg;
   if (k === 'spear') dmg = 24 + Math.min(18, p.spd || 0) / 18 * 26;       // faster = harder lunge
-  else if (smash > 0) dmg = 28 + Math.min(smash, 16) * 9;                  // minecraft-style: damage grows with the fall
-  else dmg = 20;
+  else if (smash > 0) dmg = 45 + Math.min(smash, 20) * 22;                  // minecraft-style: damage grows with the fall
+  else dmg = 45;
   if (smash > 0) {
     broadcast({ t: 'wburst', x: r2(best.x), y: r2(best.y + 0.2), z: r2(best.z), big: 1 });
     send(p, { t: 'kb', vx: 0, vy: 7, vz: 0 }); // bounce off the hit
