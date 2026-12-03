@@ -336,6 +336,7 @@ function onMsg(m) {
       if (m.map != null && m.map !== mapIdx) loadMap(m.map);
       if (phase === 'active') { lastResult = null; renderLastResult(); respawnAt = 0; }
       break;
+    case 'tp': me.x = m.x; me.y = m.y; me.z = m.z; me.vx = me.vy = me.vz = 0; break;
     case 'spawn': onSpawn(m); break;
     case 'died': onDied(m); break;
     case 'hit': onHit(m); break;

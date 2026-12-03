@@ -274,7 +274,7 @@ function blockedAt(x, y, z, boxes) {
   return false;
 }
 // p: {x,y,z,vx,vy,vz,onGround}. Axis-separated move with auto step-up for stairs.
-export function moveAndCollide(p, dt, boxes) {
+function moveStep(p, dt, boxes) {
   for (let ax = 0; ax < 2; ax++) {
     if (ax === 0) p.x += p.vx * dt; else p.z += p.vz * dt;
     for (const b of boxes) {
@@ -292,6 +292,39 @@ export function moveAndCollide(p, dt, boxes) {
     if (p.vy <= 0) { p.y = b.maxy; p.onGround = true; } else { p.y = b.miny - P.H; }
     p.vy = 0;
   }
+}
+
+// push the player out of anything it is still embedded in (corners, stacked pushes), along the shallowest axis
+function depenetrate(p, boxes) {
+  for (let it = 0; it < 4; it++) {
+    let moved = false;
+    for (const b of boxes) {
+      if (!overlap(p, b)) continue;
+      const px = Math.min(p.x + P.HALF - b.minx, b.maxx - (p.x - P.HALF));
+      const pz = Math.min(p.z + P.HALF - b.minz, b.maxz - (p.z - P.HALF));
+      const pyUp = b.maxy - p.y, pyDn = p.y + P.H - b.miny;
+      const py = Math.min(pyUp, pyDn);
+      if (py <= px && py <= pz) { if (pyUp <= pyDn) { p.y = b.maxy; p.onGround = true; } else p.y = b.miny - P.H; p.vy = 0; }
+      else if (px <= pz) { p.x = p.x < (b.minx + b.maxx) / 2 ? b.minx - P.HALF : b.maxx + P.HALF; p.vx = 0; }
+      else { p.z = p.z < (b.minz + b.maxz) / 2 ? b.minz - P.HALF : b.maxz + P.HALF; p.vz = 0; }
+      moved = true;
+    }
+    if (!moved) break;
+  }
+}
+export function moveAndCollide(p, dt, boxes) {
+  // small sub-steps so fast movement / lag spikes can never skip through thin walls
+  const n = Math.max(1, Math.ceil(dt / 0.016));
+  const h = dt / n;
+  for (let i = 0; i < n; i++) { moveStep(p, h, boxes); depenetrate(p, boxes); }
+}
+// server-side: is a claimed position inside solid geometry (beyond rounding)?
+export function embedded(x, y, z, boxes, tol = 0.12) {
+  for (const b of boxes) {
+    if (b.g) continue;
+    if (x + P.HALF - tol > b.minx && x - P.HALF + tol < b.maxx && z + P.HALF - tol > b.minz && z - P.HALF + tol < b.maxz && y + P.H - tol > b.miny && y + tol < b.maxy) return true;
+  }
+  return false;
 }
 
 // ---------------------------------------------------------------- rays

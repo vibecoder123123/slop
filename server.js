@@ -396,7 +396,18 @@ wss.on('connection', (ws) => {
         if (me.state !== 'alive') break;
         { const x = Number(m.x), y = Number(m.y), z = Number(m.z);
           if (![x, y, z].every(Number.isFinite)) break;
-          me.x = clamp(x, -S.ARENA, S.ARENA); me.y = clamp(y, -2, 40); me.z = clamp(z, -S.ARENA, S.ARENA);
+          const nx = clamp(x, -S.ARENA, S.ARENA), ny = clamp(y, -2, 40), nz = clamp(z, -S.ARENA, S.ARENA);
+          const now = Date.now();
+          const el = Math.min(1, Math.max(0.03, (now - (me.lastSt || now)) / 1000));
+          const hd = Math.hypot(nx - me.x, nz - me.z);
+          let bad = hd > S.MOVE.SPRINT * 1.9 * el + 1.2 || Math.abs(ny - me.y) > 40 * el + 1.5 || S.embedded(nx, ny, nz, boxes);
+          if (!bad && hd > 0.4) { // sweep the path so nobody can hop through a wall between two updates
+            const n = Math.ceil(hd / 0.3);
+            for (let i = 1; i < n && !bad; i++) { const f = i / n; if (S.embedded(me.x + (nx - me.x) * f, me.y + (ny - me.y) * f, me.z + (nz - me.z) * f, boxes, 0.2)) bad = true; }
+          }
+          me.lastSt = now;
+          if (bad) { send(me, { t: 'tp', x: me.x, y: me.y, z: me.z }); break; }
+          me.x = nx; me.y = ny; me.z = nz;
           me.yaw = Number(m.yaw) || 0; me.pitch = clamp(Number(m.pitch) || 0, -1.6, 1.6);
           me.cw = m.w === 's' ? 's' : 'p'; }
         break;
