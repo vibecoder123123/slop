@@ -853,6 +853,7 @@ function updateMe(dt) {
   const l = Math.hypot(wx, wz); if (l > 1) { wx /= l; wz /= l; }
   const hasIn = (fw !== 0 || st !== 0);
   const ctl = me.onGround ? (hasIn ? 26 : 48) : 2.5; // snappy start/stop on the ground, floaty in the air
+  if (me.onGround && !hasIn) { me.vx = 0; me.vz = 0; } // instant stop, no ice sliding
   me.vx += (wx * speed - me.vx) * Math.min(1, ctl * dt);
   me.vz += (wz * speed - me.vz) * Math.min(1, ctl * dt);
   if (me.onGround) { me.vy = Math.max(me.vy, -1); if (keys.Space && locked) { me.vy = MOVE.JUMP; me.onGround = false; } }

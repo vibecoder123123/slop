@@ -41,7 +41,7 @@ const server = http.createServer((req, res) => {
 });
 
 // ------------------------------------------------------------------ state
-let mapIndex = 0;
+let mapIndex = Math.floor(Math.random() * S.MAP_NAMES.length); // start on a random map after every restart
 let MAP = S.getMap(mapIndex);
 let boxes = MAP.boxes;
 let spawns = MAP.spawns;
@@ -460,7 +460,9 @@ function tick() {
   if (rosterDirty && t - lastRoster > 400) sendRoster();
   else if (t - lastRoster > 3000) sendRoster();
 }
-setInterval(tick, 1000 / S.TICK_HZ);
+setInterval(() => { try { tick(); } catch (e) { console.error('tick error', e); } }, 1000 / S.TICK_HZ);
+process.on('uncaughtException', (e) => console.error('uncaught', e));
+process.on('unhandledRejection', (e) => console.error('unhandled', e));
 
 // ------------------------------------------------------------------ websocket
 const wss = new WebSocketServer({ server, maxPayload: 8192, perMessageDeflate: false });
@@ -468,7 +470,7 @@ wss.on('connection', (ws) => {
   let me = null;
   ws.isAlive = true;
   ws.on('pong', () => { ws.isAlive = true; ws.missed = 0; });
-  ws.on('message', (raw) => {
+  ws.on('message', (raw) => { try {
     ws.isAlive = true; ws.missed = 0; // any traffic proves the link is alive
     let m;
     try { m = JSON.parse(raw); } catch { return; }
@@ -514,7 +516,7 @@ wss.on('connection', (ws) => {
       case 'item': handleItem(me, m); break;
       case 'ping': send(me, { t: 'pong', c: m.c }); break;
     }
-  });
+  } catch (e) { console.error('msg error', e); } });
   ws.on('close', () => {
     if (me) { players.delete(me.id); broadcast({ t: 'leave', id: me.id }); rosterDirty = true; syncBots(); }
   });
