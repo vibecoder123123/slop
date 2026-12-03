@@ -851,7 +851,8 @@ function updateMe(dt) {
   let wx = -Math.sin(me.yaw) * fw + Math.cos(me.yaw) * st;
   let wz = -Math.cos(me.yaw) * fw - Math.sin(me.yaw) * st;
   const l = Math.hypot(wx, wz); if (l > 1) { wx /= l; wz /= l; }
-  const ctl = me.onGround ? 14 : 2.5;
+  const hasIn = (fw !== 0 || st !== 0);
+  const ctl = me.onGround ? (hasIn ? 26 : 48) : 2.5; // snappy start/stop on the ground, floaty in the air
   me.vx += (wx * speed - me.vx) * Math.min(1, ctl * dt);
   me.vz += (wz * speed - me.vz) * Math.min(1, ctl * dt);
   if (me.onGround) { me.vy = Math.max(me.vy, -1); if (keys.Space && locked) { me.vy = MOVE.JUMP; me.onGround = false; } }
