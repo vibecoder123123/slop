@@ -248,7 +248,7 @@ function handleShoot(p, m) {
       if (h && h.t < bt) { bt = h.t; best = { q, head: h.head }; }
     }
     if (best) {
-      const dmg = w.dmg * (best.head ? w.head : 1) * S.falloff(w, bt) * (p.bot ? 0.7 : 1);
+      const dmg = w.dmg * (best.head ? w.head : 1) * S.falloff(w, bt) * (p.bot ? 0.5 : 1);
       const e = agg.get(best.q) || { dmg: 0, head: false };
       e.dmg += dmg; e.head = e.head || best.head;
       agg.set(best.q, e);
@@ -374,22 +374,22 @@ function botsThink(t, dt) {
       const ty = tg.y + 1.0, vx = dx, vy = ty - ey, vz = dz, vl = Math.hypot(vx, vy, vz) || 1;
       const hit = S.rayWorld(boxes, ex, ey, ez, vx / vl, vy / vl, vz / vl, vl - 0.4);
       los = hit < 0 && dist < 70;
-      if (A.tgt !== tg.id) { A.tgt = tg.id; A.reactAt = t + 450 + Math.random() * 350; }
+      if (A.tgt !== tg.id) { A.tgt = tg.id; A.reactAt = t + 700 + Math.random() * 500; }
       if (!los) A.reactAt = Math.max(A.reactAt, t + 350);
       // aim
-      const err = 0.022 + vl * 0.0009;
+      const err = (0.05 + vl * 0.003) * (A.moving ? 1.5 : 1);
       const ax = vx / vl + (Math.random() - 0.5) * err * 2, ay = vy / vl + (Math.random() - 0.5) * err * 2, az = vz / vl + (Math.random() - 0.5) * err * 2;
       b.yaw = Math.atan2(-vx, -vz); b.pitch = clamp(Math.atan2(vy, Math.hypot(vx, vz)), -1.2, 1.2);
-      if (los && t >= A.reactAt && dist < Math.max(18, w.fe * 1.1)) {
+      if (los && t >= A.reactAt && dist < Math.min(40, Math.max(18, w.fe * 0.9))) {
         if (t >= A.pauseEnd) {
-          if (!A.burstEnd || t > A.burstEnd) A.burstEnd = t + (w.auto ? 600 + Math.random() * 700 : 350 + Math.random() * 500);
+          if (!A.burstEnd || t > A.burstEnd) A.burstEnd = t + (w.auto ? 350 + Math.random() * 450 : 250 + Math.random() * 350);
           const dirs = [];
           for (let i = 0; i < w.pellets; i++) {
             const sp = w.pellets > 1 ? 0.05 : 0;
             dirs.push([ax + (Math.random() - 0.5) * sp * 2, ay + (Math.random() - 0.5) * sp * 2, az + (Math.random() - 0.5) * sp * 2]);
           }
           handleShoot(b, { s: 'p', o: [ex, ey, ez], d: dirs, ts: t });
-          if (t > A.burstEnd) { A.pauseEnd = t + 300 + Math.random() * 600; A.burstEnd = 0; }
+          if (t > A.burstEnd) { A.pauseEnd = t + 700 + Math.random() * 900; A.burstEnd = 0; }
         }
       }
     }
@@ -405,12 +405,15 @@ function botsThink(t, dt) {
       A.wT -= dt; if (A.wT <= 0) { const a = Math.random() * 6.28; A.wx = Math.cos(a); A.wz = Math.sin(a); A.wT = 1 + Math.random() * 2; }
       mx = A.wx; mz = A.wz;
     }
+    A.goT = (A.goT || 0) - dt;
+    if (A.goT <= 0) { A.moving = !A.moving || Math.random() < 0.25; A.goT = A.moving ? 0.5 + Math.random() * 1.0 : 0.25 + Math.random() * 0.5; }
     const ml = Math.hypot(mx, mz) || 1;
-    const sp = 5.4;
-    b.vx = (mx / ml) * sp; b.vz = (mz / ml) * sp;
+    const sp = A.moving ? 4.3 : 0;
+    const k = Math.min(1, dt * 9);
+    b.vx += ((mx / ml) * sp - b.vx) * k; b.vz += ((mz / ml) * sp - b.vz) * k;
     // jump when stuck against something
     const moved = Math.hypot(b.x - A.lx, b.z - A.lz); A.lx = b.x; A.lz = b.z;
-    A.stuckT = moved < sp * dt * 0.3 ? A.stuckT + dt : 0;
+    A.stuckT = A.moving && moved < 4.3 * dt * 0.3 ? A.stuckT + dt : 0;
     if (b.onGround && A.stuckT > 0.2) { b.vy = S.MOVE.JUMP; A.stuckT = 0; if (Math.random() < 0.5) A.strafe = -A.strafe; }
     b.vy -= S.MOVE.GRAV * dt;
     S.moveAndCollide(b, dt, boxes);
