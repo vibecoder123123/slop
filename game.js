@@ -1,6 +1,6 @@
 // game.js — Block Kills client
 import * as THREE from '/three/three.module.min.js';
-import { WEAPONS, ITEMS, TIERS, tierFor, P, MOVE, ARENA, MAX_HP, PRIMARIES, SECONDARIES, getMap, moveAndCollide, rayWorld, sanitizeLoadout } from '/shared.js';
+import { WEAPONS, ITEMS, TIERS, tierFor, P, MOVE, ARENA, MAX_HP, PRIMARIES, SECONDARIES, getMap, MAP_NAMES, moveAndCollide, rayWorld, sanitizeLoadout } from '/shared.js';
 import { initAudio, sfx, toggleMute } from '/audio.js';
 import { makePlayerModel, makeGunModel, makeTag, updateTag, lambert } from '/models.js';
 
@@ -31,7 +31,8 @@ scene.fog = new THREE.Fog(0x8fd3ff, 70, 190);
 const camera = new THREE.PerspectiveCamera(80, 1, 0.05, 400);
 camera.rotation.order = 'YXZ';
 scene.add(camera);
-scene.add(new THREE.HemisphereLight(0xffffff, 0x7a9a68, 1.7));
+const hemi = new THREE.HemisphereLight(0xffffff, 0x7a9a68, 1.7);
+scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xfff4d6, 2.0);
 sun.position.set(30, 60, 20);
 scene.add(sun);
@@ -39,40 +40,62 @@ function resize() { renderer.setSize(innerWidth, innerHeight, false); camera.asp
 addEventListener('resize', resize); resize();
 
 // ------------------------------------------------------------------ world
-const MAP = getMap();
+let MAP = getMap(0), mapIdx = 0, nextIdx = 1;
 const BOXGEO = new THREE.BoxGeometry(1, 1, 1);
-function studTexture() {
+const worldGroup = new THREE.Group();
+scene.add(worldGroup);
+let studCache = null;
+function studTexture(hex) {
+  const key = hex;
+  if (studCache && studCache.key === key) return studCache.t;
+  const col = new THREE.Color(hex);
+  const lite = col.clone().multiplyScalar(1.12), dark = col.clone().multiplyScalar(0.85);
   const c = document.createElement('canvas'); c.width = c.height = 64;
   const x = c.getContext('2d');
-  x.fillStyle = '#5aa84a'; x.fillRect(0, 0, 64, 64);
-  x.fillStyle = '#6dbd5b'; x.beginPath(); x.arc(32, 32, 14, 0, Math.PI * 2); x.fill();
-  x.fillStyle = '#4b9a3c'; x.beginPath(); x.arc(32, 35, 14, 0.1, Math.PI - 0.1); x.fill();
-  x.fillStyle = '#6dbd5b'; x.beginPath(); x.arc(32, 32, 13, 0, Math.PI * 2); x.fill();
+  x.fillStyle = '#' + col.getHexString(); x.fillRect(0, 0, 64, 64);
+  x.fillStyle = '#' + dark.getHexString(); x.beginPath(); x.arc(32, 35, 14, 0.1, Math.PI - 0.1); x.fill();
+  x.fillStyle = '#' + lite.getHexString(); x.beginPath(); x.arc(32, 32, 13, 0, Math.PI * 2); x.fill();
   x.strokeStyle = 'rgba(0,0,0,.15)'; x.strokeRect(0, 0, 64, 64);
   const t = new THREE.CanvasTexture(c);
   t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.NearestFilter;
   t.colorSpace = THREE.SRGBColorSpace;
+  studCache = { key, t };
   return t;
 }
-for (const b of MAP.boxes) {
-  const w = b.maxx - b.minx, h = b.maxy - b.miny, d = b.maxz - b.minz;
-  let mat;
-  if (b.g) { const t = studTexture(); t.repeat.set(w / 2, d / 2); mat = new THREE.MeshLambertMaterial({ map: t }); }
-  else mat = lambert(b.c);
-  const m = new THREE.Mesh(BOXGEO, mat);
-  m.scale.set(w, h, d);
-  m.position.set((b.minx + b.maxx) / 2, (b.miny + b.maxy) / 2, (b.minz + b.maxz) / 2);
-  scene.add(m);
-}
-{ // blocky clouds
-  const cm = new THREE.MeshBasicMaterial({ color: 0xffffff });
-  for (let i = 0; i < 16; i++) {
-    const g = new THREE.Group();
-    for (let j = 0; j < 4; j++) { const m = new THREE.Mesh(BOXGEO, cm); m.scale.set(8 + Math.random() * 10, 3, 6 + Math.random() * 6); m.position.set(j * 6 - 9, Math.random() * 2, Math.random() * 4); g.add(m); }
-    g.position.set((Math.random() - 0.5) * 260, 55 + Math.random() * 25, (Math.random() - 0.5) * 260);
-    scene.add(g);
+function loadMap(i) {
+  i = ((i % MAP_NAMES.length) + MAP_NAMES.length) % MAP_NAMES.length;
+  MAP = getMap(i); mapIdx = i;
+  for (const ch of [...worldGroup.children]) worldGroup.remove(ch);
+  const th = MAP.theme;
+  scene.background = new THREE.Color(th.sky);
+  scene.fog = new THREE.Fog(th.sky, th.fog[0], th.fog[1]);
+  hemi.color.set(th.hemi[0]); hemi.groundColor.set(th.hemi[1]); hemi.intensity = th.hemi[2];
+  sun.color.set(th.sun[0]); sun.intensity = th.sun[1];
+  for (const b of MAP.boxes) {
+    const w = b.maxx - b.minx, h = b.maxy - b.miny, d = b.maxz - b.minz;
+    let mat;
+    if (b.g) { const t = studTexture(th.ground).clone(); t.needsUpdate = true; t.repeat.set(w / 2, d / 2); mat = new THREE.MeshLambertMaterial({ map: t }); }
+    else mat = lambert(b.c);
+    const m = new THREE.Mesh(BOXGEO, mat);
+    m.scale.set(w, h, d);
+    m.position.set((b.minx + b.maxx) / 2, (b.miny + b.maxy) / 2, (b.minz + b.maxz) / 2);
+    worldGroup.add(m);
   }
+  if (th.clouds) {
+    const cm = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    for (let k = 0; k < 16; k++) {
+      const g = new THREE.Group();
+      for (let j = 0; j < 4; j++) { const m = new THREE.Mesh(BOXGEO, cm); m.scale.set(8 + Math.random() * 10, 3, 6 + Math.random() * 6); m.position.set(j * 6 - 9, Math.random() * 2, Math.random() * 4); g.add(m); }
+      g.position.set((Math.random() - 0.5) * 260, 55 + Math.random() * 25, (Math.random() - 0.5) * 260);
+      worldGroup.add(g);
+    }
+  } else if (!th.indoor) { // night: scatter stars
+    const sm = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    for (let k = 0; k < 90; k++) { const m = new THREE.Mesh(BOXGEO, sm); m.scale.setScalar(0.6); m.position.set((Math.random() - 0.5) * 300, 40 + Math.random() * 60, (Math.random() - 0.5) * 300); worldGroup.add(m); }
+  }
+  const hm = document.getElementById('hMap'); if (hm) hm.textContent = MAP.name.toUpperCase();
 }
+loadMap(0);
 
 // ------------------------------------------------------------------ state
 let noReconnect = false, lastActSent = 0;
@@ -232,13 +255,13 @@ const grenadeMat = new THREE.MeshLambertMaterial({ color: 0x2f4f2f });
 // ------------------------------------------------------------------ viewmodel
 const vm = new THREE.Group();
 camera.add(vm);
-vm.scale.setScalar(0.72);
+vm.scale.setScalar(0.62);
 let vmGun = null, vmGunId = '', flash = null, flashT = 0, kick = 0;
 function setViewGun(id) {
   if (vmGunId === id) return;
   vmGunId = id;
   if (vmGun) vm.remove(vmGun);
-  vmGun = makeGunModel(WEAPONS[id], true);
+  vmGun = makeGunModel(WEAPONS[id], true, id);
   vm.add(vmGun);
   flash = new THREE.Mesh(BOXGEO, new THREE.MeshBasicMaterial({ color: 0xffd24a, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending }));
   flash.scale.set(0.12, 0.12, 0.04);
@@ -298,6 +321,8 @@ function onMsg(m) {
       connected = true; myId = m.id;
       clockOffset = m.st - performance.now();
       phase = m.phase; phaseEnds = m.endsAt;
+      if (m.next != null) nextIdx = m.next;
+      if (m.map != null && m.map !== mapIdx) loadMap(m.map);
       setRoster(m.roster);
       for (const id of [...remotes.keys()]) removeRemote(id, false);
       $('conn').classList.add('hidden');
@@ -307,6 +332,8 @@ function onMsg(m) {
     case 'roster': setRoster(m.r); break;
     case 'phase':
       phase = m.phase; phaseEnds = m.endsAt;
+      if (m.next != null) nextIdx = m.next;
+      if (m.map != null && m.map !== mapIdx) loadMap(m.map);
       if (phase === 'active') { lastResult = null; renderLastResult(); respawnAt = 0; }
       break;
     case 'spawn': onSpawn(m); break;
@@ -696,7 +723,7 @@ setInterval(() => {
   const t = estNow();
   const btn = $('deployBtn');
   if (!connected) { btn.textContent = 'CONNECTING…'; btn.disabled = true; }
-  else if (phase !== 'active') { btn.textContent = 'NEXT ROUND IN ' + Math.ceil(Math.max(0, phaseEnds - t) / 1000) + 's'; btn.disabled = true; }
+  else if (phase !== 'active') { btn.textContent = 'NEXT: ' + MAP_NAMES[nextIdx].toUpperCase() + ' IN ' + Math.ceil(Math.max(0, phaseEnds - t) / 1000) + 's'; btn.disabled = true; }
   else if (t < respawnAt) { btn.textContent = 'RESPAWN IN ' + Math.ceil((respawnAt - t) / 1000) + 's'; btn.disabled = true; }
   else { btn.textContent = 'DEPLOY'; btn.disabled = false; }
   $('lbTimer').textContent = phase === 'active' ? 'ROUND ENDS IN ' + fmtTime(phaseEnds - t) : 'NEW ROUND IN ' + fmtTime(phaseEnds - t);
@@ -951,4 +978,4 @@ renderAll();
 frame();
 
 // debug hook for automated smoke tests
-window.__bk = { me, remotes, set locked(v) { locked = v; }, set mouseDown(v) { mouseDown = v; }, get ammo() { return ammo; }, get phase() { return phase; }, get connected() { return connected; }, roster, save };
+window.__bk = { loadMap, get MAP() { return MAP; }, me, remotes, set locked(v) { locked = v; }, set mouseDown(v) { mouseDown = v; }, get ammo() { return ammo; }, get phase() { return phase; }, get connected() { return connected; }, roster, save };

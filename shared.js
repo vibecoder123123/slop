@@ -72,7 +72,9 @@ export function falloff(w, dist) {
   return 1 + (w.fmin - 1) * ((dist - w.fs) / (w.fe - w.fs));
 }
 
-// ---------------------------------------------------------------- map (deterministic)
+// ---------------------------------------------------------------- maps (deterministic, rotated every round)
+export const MAP_NAMES = ['Ziggurat', 'Canyon Run', 'Warehouse', 'Fortress', 'Rooftops'];
+
 function mulberry32(a) {
   return function () {
     a |= 0; a = (a + 0x6d2b79f5) | 0;
@@ -82,90 +84,181 @@ function mulberry32(a) {
   };
 }
 
-let _map = null;
-export function getMap() {
-  if (_map) return _map;
-  const rnd = mulberry32(1337);
+function builder() {
   const boxes = [];
-  const add = (cx, bottom, cz, w, h, d, c, g) =>
-    boxes.push({ minx: cx - w / 2, maxx: cx + w / 2, miny: bottom, maxy: bottom + h, minz: cz - d / 2, maxz: cz + d / 2, c, g: g ? 1 : 0 });
-  const PAL = [0xc4281c, 0x0d69ac, 0xf5cd30, 0x4b974b, 0xda8541, 0xa3a2a5, 0x6b327c, 0x1b2a34];
-
-  // ground + perimeter walls
-  add(0, -1, 0, (ARENA + 4) * 2, 1, (ARENA + 4) * 2, 0x5aa84a, true);
-  const WALL = 0xd7d9de;
-  add(0, 0, -(ARENA + 1), 2 * ARENA + 4, 12, 2, WALL);
-  add(0, 0, ARENA + 1, 2 * ARENA + 4, 12, 2, WALL);
-  add(-(ARENA + 1), 0, 0, 2, 12, 2 * ARENA + 4, WALL);
-  add(ARENA + 1, 0, 0, 2, 12, 2 * ARENA + 4, WALL);
-
-  // stairs helper: (nx,nz) unit normal pointing away from block; highest step touches the block face
-  const stairs = (out, cx, cz, nx, nz, faceDist, n, width, stepH, stepD, baseY, c) => {
+  const add = (cx, bottom, cz, w, h, d, c, flag) => {
+    const b = { minx: cx - w / 2, maxx: cx + w / 2, miny: bottom, maxy: bottom + h, minz: cz - d / 2, maxz: cz + d / 2, c, g: 0, ceil: 0 };
+    if (flag === 'g') b.g = 1; else if (flag === 'ceil') b.ceil = 1;
+    boxes.push(b);
+  };
+  const addAll = (list, sx = 1, sz = 1) => { for (const b of list) add(b[0] * sx, b[1], b[2] * sz, b[3], b[4], b[5], b[6]); };
+  // stairs: (nx,nz) = unit normal pointing away from the block; the highest step touches the block face
+  const stairsList = (out, cx, cz, nx, nz, faceDist, n, width, stepH, stepD, baseY, c) => {
     for (let i = 0; i < n; i++) {
       const h = (i + 1) * stepH;
       const dist = faceDist + (n - 1 - i) * stepD + stepD / 2;
-      const sx = cx + nx * dist, sz = cz + nz * dist;
-      const w = nx !== 0 ? stepD : width;
-      const d = nx !== 0 ? width : stepD;
-      out.push([sx, baseY, sz, w, h, d, c]);
+      out.push([cx + nx * dist, baseY, cz + nz * dist, nx !== 0 ? stepD : width, h, nx !== 0 ? width : stepD, c]);
     }
   };
-
-  // central ziggurat
-  add(0, 0, 0, 18, 2, 18, 0xf5cd30);
-  add(0, 2, 0, 12, 2, 12, 0xda8541);
-  add(0, 4, 0, 6, 2, 6, 0xc4281c);
-  const zig = [];
-  for (const [nx, nz] of [[0, 1], [0, -1], [1, 0], [-1, 0]]) stairs(zig, 0, 0, nx, nz, 9, 4, 5, 0.5, 1, 0, 0xa3a2a5);
-  for (const [nx, nz] of [[1, 0], [-1, 0]]) stairs(zig, 0, 0, nx, nz, 6, 4, 4, 0.5, 0.75, 2, 0xa3a2a5);
-  for (const [nx, nz] of [[0, 1], [0, -1]]) stairs(zig, 0, 0, nx, nz, 3, 4, 3, 0.5, 0.75, 4, 0xa3a2a5);
-  for (const b of zig) add(b[0], b[1], b[2], b[3], b[4], b[5], b[6]);
-
-  // quadrant content (mirrored 4 ways => fair map)
-  const q = [];
-  const placed = [];
-  const fits = (x, z, w, d) => !placed.some((p) => Math.abs(p.x - x) < (p.w + w) / 2 + 2.2 && Math.abs(p.z - z) < (p.d + d) / 2 + 2.2);
-  const put = (x, z, w, d, h, c) => { q.push([x, 0, z, w, h, d, c]); placed.push({ x, z, w, d }); };
-  // hill with stairs
-  put(32, 30, 10, 10, 3, 0xa3a2a5);
-  placed.push({ x: 24, z: 30, w: 7, d: 5 });
-  stairs(q, 32, 30, -1, 0, 5, 6, 4, 0.5, 1, 0, 0x7a7d83);
-  let count = 0;
-  for (let i = 0; i < 90 && count < 13; i++) {
-    const kind = rnd();
-    let w, d, h;
-    if (kind < 0.55) { w = 2 + Math.floor(rnd() * 3); d = 2 + Math.floor(rnd() * 3); h = 1 + Math.floor(rnd() * 3); }
-    else if (kind < 0.8) { if (rnd() < 0.5) { w = 8 + Math.floor(rnd() * 3); d = 1; } else { w = 1; d = 8 + Math.floor(rnd() * 3); } h = 3; }
-    else { w = 2; d = 2; h = 6; }
-    const x = Math.round(w / 2 + 2 + rnd() * (ARENA - 3.5 - w));
-    const z = Math.round(d / 2 + 2 + rnd() * (ARENA - 3.5 - d));
-    const c = PAL[Math.floor(rnd() * PAL.length)];
-    if (x - w / 2 < 16 && z - d / 2 < 16) continue;
-    if (!fits(x, z, w, d)) continue;
-    put(x, z, w, d, h, c);
-    count++;
-  }
-  for (const sx of [1, -1]) for (const sz of [1, -1])
-    for (const b of q) add(b[0] * sx, b[1], b[2] * sz, b[3], b[4], b[5], b[6]);
-
-  // lane walls on the axes
-  add(32, 0, 0, 2, 4, 12, 0x1b2a34); add(-32, 0, 0, 2, 4, 12, 0x1b2a34);
-  add(0, 0, 32, 12, 4, 2, 0x1b2a34); add(0, 0, -32, 12, 4, 2, 0x1b2a34);
-
-  // spawn points: clear of any box
-  const spawns = [];
-  for (let x = -44; x <= 44; x += 8) for (let z = -44; z <= 44; z += 8) {
-    if (Math.abs(x) < 16 && Math.abs(z) < 16) continue;
-    const probe = { x, y: 0, z };
-    let bad = false;
-    for (const b of boxes) {
-      if (b.g) continue;
-      if (x + 1.2 > b.minx && x - 1.2 < b.maxx && z + 1.2 > b.minz && z - 1.2 < b.maxz && b.maxy > 0.01) { bad = true; break; }
+  const stairs = (...a) => { const o = []; stairsList(o, ...a); addAll(o); };
+  const shell = (wallColor, groundColor, wallH = 12) => {
+    add(0, -1, 0, (ARENA + 4) * 2, 1, (ARENA + 4) * 2, groundColor, 'g');
+    add(0, 0, -(ARENA + 1), 2 * ARENA + 4, wallH, 2, wallColor);
+    add(0, 0, ARENA + 1, 2 * ARENA + 4, wallH, 2, wallColor);
+    add(-(ARENA + 1), 0, 0, 2, wallH, 2 * ARENA + 4, wallColor);
+    add(ARENA + 1, 0, 0, 2, wallH, 2 * ARENA + 4, wallColor);
+  };
+  const mirror4 = (list) => { for (const sx of [1, -1]) for (const sz of [1, -1]) addAll(list, sx, sz); };
+  const finish = (index, theme) => {
+    const spawns = [];
+    for (let x = -44; x <= 44; x += 6) for (let z = -44; z <= 44; z += 6) {
+      let bad = false;
+      for (const b of boxes) {
+        if (b.g || b.ceil || b.miny > 2 || b.maxy <= 0.01) continue;
+        if (x + 1.3 > b.minx && x - 1.3 < b.maxx && z + 1.3 > b.minz && z - 1.3 < b.maxz) { bad = true; break; }
+      }
+      if (!bad) spawns.push({ x, y: 0, z });
     }
-    if (!bad) spawns.push(probe);
+    return { name: MAP_NAMES[index], boxes, spawns, theme };
+  };
+  return { add, addAll, stairs, stairsList, shell, mirror4, finish };
+}
+
+// random non-overlapping scatter inside a quadrant-local rectangle. returns list of boxes
+function scatter(rnd, B, opts) {
+  const { count, tries, xr, zr, size, heights, colors, reject } = opts;
+  const placed = [], out = [];
+  for (let i = 0; i < tries && out.length < count; i++) {
+    const w = size[0] + Math.floor(rnd() * (size[1] - size[0] + 1));
+    const d = size[0] + Math.floor(rnd() * (size[1] - size[0] + 1));
+    const h = heights[Math.floor(rnd() * heights.length)];
+    const x = Math.round(xr[0] + w / 2 + rnd() * (xr[1] - xr[0] - w));
+    const z = Math.round(zr[0] + d / 2 + rnd() * (zr[1] - zr[0] - d));
+    const c = colors[Math.floor(rnd() * colors.length)];
+    if (reject && reject(x, z, w, d)) continue;
+    if (placed.some((p) => Math.abs(p.x - x) < (p.w + w) / 2 + 2.2 && Math.abs(p.z - z) < (p.d + d) / 2 + 2.2)) continue;
+    placed.push({ x, z, w, d });
+    out.push([x, 0, z, w, h, d, c]);
   }
-  _map = { boxes, spawns };
-  return _map;
+  return out;
+}
+
+// ---- 0: Ziggurat (meadow with a stepped tower in the middle)
+function genZiggurat() {
+  const rnd = mulberry32(1337), B = builder();
+  const PAL = [0xc4281c, 0x0d69ac, 0xf5cd30, 0x4b974b, 0xda8541, 0xa3a2a5, 0x6b327c, 0x1b2a34];
+  B.shell(0xd7d9de, 0x5aa84a);
+  B.add(0, 0, 0, 18, 2, 18, 0xf5cd30); B.add(0, 2, 0, 12, 2, 12, 0xda8541); B.add(0, 4, 0, 6, 2, 6, 0xc4281c);
+  for (const [nx, nz] of [[0, 1], [0, -1], [1, 0], [-1, 0]]) B.stairs(0, 0, nx, nz, 9, 4, 5, 0.5, 1, 0, 0xa3a2a5);
+  for (const [nx, nz] of [[1, 0], [-1, 0]]) B.stairs(0, 0, nx, nz, 6, 4, 4, 0.5, 0.75, 2, 0xa3a2a5);
+  for (const [nx, nz] of [[0, 1], [0, -1]]) B.stairs(0, 0, nx, nz, 3, 4, 3, 0.5, 0.75, 4, 0xa3a2a5);
+  const q = [[32, 0, 30, 10, 3, 10, 0xa3a2a5]];
+  B.stairsList(q, 32, 30, -1, 0, 5, 6, 4, 0.5, 1, 0, 0x7a7d83);
+  const rocks = scatter(rnd, B, {
+    count: 13, tries: 90, xr: [2, 48], zr: [2, 48], size: [2, 4], heights: [1, 2, 3], colors: PAL,
+    reject: (x, z, w, d) => (x - w / 2 < 16 && z - d / 2 < 16) || (x > 17 && x < 31 && z > 25 && z < 35),
+  });
+  B.mirror4(q.concat(rocks));
+  for (const s of [32, -32]) { B.add(s, 0, 0, 2, 4, 12, 0x1b2a34); B.add(0, 0, s, 12, 4, 2, 0x1b2a34); }
+  return B.finish(0, { sky: 0x8fd3ff, fog: [70, 190], hemi: [0xffffff, 0x7a9a68, 1.7], sun: [0xfff4d6, 2.0], ground: 0x5aa84a, clouds: true });
+}
+
+// ---- 1: Canyon Run (desert canyon, two plateaus, central mesa with bridges)
+function genCanyon() {
+  const rnd = mulberry32(2024), B = builder();
+  const ROCK = [0xc99555, 0xb5774a, 0xa5693f, 0xd8a86a];
+  B.shell(0xb5774a, 0xd9b36c);
+  B.add(0, 0, 37, 100, 4, 26, 0xc99555); B.add(0, 0, -37, 100, 4, 26, 0xc99555);
+  for (const sx of [-30, -8, 8, 30]) { B.stairs(sx, 37, 0, -1, 13, 8, 5, 0.5, 1, 0, 0xa5693f); B.stairs(sx, -37, 0, 1, 13, 8, 5, 0.5, 1, 0, 0xa5693f); }
+  B.add(0, 0, 0, 14, 4, 14, 0xc99555); B.add(0, 4, 0, 6, 2, 6, 0xb5774a);
+  B.stairs(0, 0, 1, 0, 7, 8, 5, 0.5, 1, 0, 0xa5693f); B.stairs(0, 0, -1, 0, 7, 8, 5, 0.5, 1, 0, 0xa5693f);
+  B.stairs(0, 0, 0, 1, 3, 4, 3, 0.5, 0.75, 4, 0xa5693f); B.stairs(0, 0, 0, -1, 3, 4, 3, 0.5, 0.75, 4, 0xa5693f);
+  B.add(0, 3.5, 15.5, 4, 0.5, 17, 0x8a5a36); B.add(0, 3.5, -15.5, 4, 0.5, 17, 0x8a5a36);
+  const rocks = scatter(rnd, B, {
+    count: 6, tries: 80, xr: [14, 48], zr: [3, 21], size: [3, 5], heights: [1, 2, 3], colors: ROCK,
+    reject: (x, z, w, d) => x + w / 2 > 25 && x - w / 2 < 35 && z + d / 2 > 14,
+  });
+  B.mirror4(rocks);
+  const cover = [];
+  for (const x of [-42, -22, 22, 42]) cover.push([x, 4, 31, 6, 1.2, 1, 0x8a5a36], [x, 4, 44, 3, 2, 3, 0xb5774a]);
+  B.addAll(cover, 1, 1); B.addAll(cover, 1, -1);
+  return B.finish(1, { sky: 0xf2c48d, fog: [60, 170], hemi: [0xfff1d6, 0xb88a55, 1.6], sun: [0xffe2b0, 2.1], ground: 0xd9b36c, clouds: true });
+}
+
+// ---- 2: Warehouse (indoor: shelf aisles, containers, catwalks, central office)
+function genWarehouse() {
+  const B = builder();
+  B.shell(0x4d545e, 0x6e7480, 14);
+  B.add(0, 13, 0, 108, 1, 108, 0x6b727e, 'ceil');
+  const SH = [0x8a5a2b, 0x3b6ea5, 0xa33a2a, 0xc79a2a];
+  const shelves = [];
+  [8, 20, 32, 44].forEach((z, i) => { shelves.push([20, 0, z, 18, 3.2, 2, SH[i]], [40.5, 0, z, 17, 3.2, 2, SH[i]]); });
+  shelves.push([38, 0, 14, 6, 2.4, 2.4, 0xc4281c], [42, 0, 14, 2, 1.2, 2, 0xf5cd30]);
+  shelves.push([38, 0, 26, 6, 2.4, 2.4, 0x0d69ac], [42, 0, 26, 2, 1.2, 2, 0xf5cd30]);
+  B.mirror4(shelves);
+  B.add(0, 0, 0, 16, 4, 16, 0x8a8f99);
+  B.stairs(0, 0, 1, 0, 8, 8, 5, 0.5, 1, 0, 0x6e7480); B.stairs(0, 0, -1, 0, 8, 8, 5, 0.5, 1, 0, 0x6e7480);
+  B.add(0, 4, -7.5, 16, 1.2, 1, 0x59606b); B.add(0, 4, 7.5, 16, 1.2, 1, 0x59606b);
+  B.add(0, 3.5, 25, 4, 0.5, 34, 0x59606b); B.add(0, 3.5, -25, 4, 0.5, 34, 0x59606b);
+  B.add(0, 3.5, 45, 92, 0.5, 6, 0x59606b); B.add(0, 3.5, -45, 92, 0.5, 6, 0x59606b);
+  B.add(0, 4, 47.5, 92, 1.2, 1, 0x4d545e); B.add(0, 4, -47.5, 92, 1.2, 1, 0x4d545e);
+  for (const sx of [-24, 24]) { B.stairs(sx, 45, 0, -1, 3, 8, 4, 0.5, 1, 0, 0x7f8590); B.stairs(sx, -45, 0, 1, 3, 8, 4, 0.5, 1, 0, 0x7f8590); }
+  return B.finish(2, { sky: 0x242a33, fog: [28, 100], hemi: [0xe3ebf7, 0x8a919e, 1.9], sun: [0xffffff, 1.0], ground: 0x6e7480, clouds: false, indoor: true });
+}
+
+// ---- 3: Fortress (corner towers joined by walkways, keep, inner ring wall)
+function genFortress() {
+  const rnd = mulberry32(909), B = builder();
+  const STONE = 0xa8a295, DARK = 0x8c867a;
+  B.shell(0xb9b3a6, 0x7aa35f);
+  for (const sx of [1, -1]) for (const sz of [1, -1]) {
+    B.add(40 * sx, 0, 40 * sz, 12, 8, 12, STONE);
+    for (const mx of [-5, 5]) for (const mz of [-5, 5]) B.add(40 * sx + mx, 8, 40 * sz + mz, 1.6, 1.2, 1.6, DARK);
+    B.stairs(40 * sx, 40 * sz, -sx, 0, 6, 16, 4, 0.5, 0.75, 0, DARK);
+  }
+  B.add(0, 7.5, 40, 68, 0.5, 4, DARK); B.add(0, 7.5, -40, 68, 0.5, 4, DARK);
+  B.add(40, 7.5, 0, 4, 0.5, 68, DARK); B.add(-40, 7.5, 0, 4, 0.5, 68, DARK);
+  B.add(0, 0, 0, 16, 5, 16, STONE);
+  B.stairs(0, 0, 0, 1, 8, 10, 4, 0.5, 0.8, 0, DARK); B.stairs(0, 0, 0, -1, 8, 10, 4, 0.5, 0.8, 0, DARK);
+  for (const mx of [-7.2, 7.2]) for (const mz of [-7.2, 7.2]) B.add(mx, 5, mz, 1.6, 1.2, 1.6, DARK);
+  const ring = [[-12.5, 0, -22, 19, 4.5, 2, DARK], [-22, 0, -12.5, 2, 4.5, 19, DARK]];
+  B.mirror4(ring);
+  const hay = scatter(rnd, B, { count: 5, tries: 80, xr: [24, 47], zr: [4, 30], size: [2, 4], heights: [1, 2], colors: [0xd8b04a, 0x8a5a2b, 0xc4281c, 0x0d69ac] });
+  B.mirror4(hay);
+  return B.finish(3, { sky: 0xa8d4f0, fog: [70, 190], hemi: [0xffffff, 0x6f8f5d, 1.7], sun: [0xfff0d0, 2.0], ground: 0x7aa35f, clouds: true });
+}
+
+// ---- 4: Rooftops (night city: blocks of different heights, stairs, bridges between the tall ones)
+function genRooftops() {
+  const rnd = mulberry32(5), B = builder();
+  B.shell(0x4a4580, 0x34344a);
+  const xs = [-33, -11, 11, 33];
+  const H = [[4, 2, 2, 4], [2, 6, 6, 2], [2, 6, 6, 2], [4, 2, 2, 4]];
+  const COL = { 2: 0x3a3f5c, 4: 0x6b327c, 6: 0x0d69ac };
+  const NEON = [0xff2d95, 0x00e5ff, 0xb6ff00, 0xffd23f];
+  for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) {
+    const bx = xs[i], bz = xs[j], h = H[j][i], n = h / 0.5;
+    B.add(bx, 0, bz, 12, h, 12, COL[h]);
+    B.add(bx + (rnd() - 0.5) * 5, h, bz + (rnd() - 0.5) * 5, 2, 1, 2, NEON[Math.floor(rnd() * 4)]);
+    if (h >= 4) B.add(bx + (rnd() - 0.5) * 5, h, bz + (rnd() - 0.5) * 5, 3, 1.2, 1, NEON[Math.floor(rnd() * 4)]);
+    const ax = Math.abs(bx), az = Math.abs(bz);
+    if (ax === 11 && az === 11) B.stairs(bx, bz, 0, Math.sign(bz), 6, n, 4, 0.5, 0.75, 0, 0x5a5f80);
+    else if (ax === 11) B.stairs(bx, bz, 0, Math.sign(bz), 6, n, 4, 0.5, 0.75, 0, 0x5a5f80);
+    else if (az === 11) B.stairs(bx, bz, Math.sign(bx), 0, 6, n, 4, 0.5, 0.75, 0, 0x5a5f80);
+    else B.stairs(bx, bz, -Math.sign(bx), 0, 6, n, 4, 0.5, 0.75, 0, 0x5a5f80);
+  }
+  B.add(0, 5.5, -11, 10, 0.5, 3, 0x00e5ff); B.add(0, 5.5, 11, 10, 0.5, 3, 0x00e5ff);
+  B.add(-11, 5.5, 0, 3, 0.5, 10, 0xff2d95); B.add(11, 5.5, 0, 3, 0.5, 10, 0xff2d95);
+  return B.finish(4, { sky: 0x261a4d, fog: [35, 115], hemi: [0xb4c0ff, 0x4a4470, 2.3], sun: [0xb9b0ff, 1.5], ground: 0x34344a, clouds: false });
+}
+
+const GEN = [genZiggurat, genCanyon, genWarehouse, genFortress, genRooftops];
+const _maps = {};
+export function getMap(i = 0) {
+  const n = MAP_NAMES.length;
+  i = ((i % n) + n) % n;
+  if (!_maps[i]) _maps[i] = GEN[i]();
+  return _maps[i];
 }
 
 // ---------------------------------------------------------------- physics

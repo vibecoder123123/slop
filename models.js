@@ -15,36 +15,112 @@ function box(w, h, d, mat, x = 0, y = 0, z = 0) {
 }
 
 // ------------------------------------------------------------------ guns (barrel points down -Z)
-export function makeGunModel(def, view = false) {
+const CYL = new THREE.CylinderGeometry(1, 1, 1, 12);
+function cyl(r, len, mat, x = 0, y = 0, z = 0) { // cylinder lying along Z
+  const m = new THREE.Mesh(CYL, mat);
+  m.scale.set(r, len, r); m.rotation.x = Math.PI / 2; m.position.set(x, y, z);
+  return m;
+}
+export function makeGunModel(def, view = false, key = '') {
   const g = new THREE.Group();
-  const body = lambert(def.color), dark = lambert(0x23262b), skin = lambert(0xf5cd30);
+  const isGold = def.color === 0xffd23f || (def.name || '').toLowerCase().includes('gold');
+  const body = isGold ? new THREE.MeshLambertMaterial({ color: 0xffd23f, emissive: 0x4a3600 }) : lambert(def.color);
+  const dark = lambert(0x1c1f24), mid = lambert(0x3a3f47), metal = lambert(0x8d939c), wood = lambert(0x6b4423);
   const L = def.len;
-  g.add(box(0.06, 0.09, L * 0.6, body, 0, 0, -L * 0.3));            // receiver
-  g.add(box(0.035, 0.035, L * 0.5, dark, 0, 0.012, -L * 0.75));      // barrel
-  g.add(box(0.05, 0.12, 0.06, dark, 0, -0.1, -L * 0.1));             // grip
+  const tip = { z: -L };
   switch (def.kind) {
-    case 'smg': case 'rifle': case 'lmg':
-      g.add(box(0.045, def.kind === 'lmg' ? 0.2 : 0.14, 0.06, dark, 0, -0.12, -L * 0.38));
-      if (def.kind !== 'smg') g.add(box(0.05, 0.08, L * 0.28, body, 0, -0.01, L * 0.14));
-      g.add(box(0.02, 0.03, 0.05, dark, 0, 0.065, -L * 0.2));
+    case 'pistol': {
+      g.add(box(0.055, 0.075, L * 0.78, body, 0, 0.01, -L * 0.39));              // slide
+      g.add(box(0.058, 0.02, L * 0.78, dark, 0, 0.055, -L * 0.39));              // rib
+      g.add(box(0.05, 0.05, L * 0.3, mid, 0, -0.045, -L * 0.2));                  // frame
+      const grip = box(0.05, 0.14, 0.07, dark, 0, -0.1, -L * 0.08); grip.rotation.x = 0.18; g.add(grip);
+      g.add(box(0.012, 0.03, 0.05, dark, 0, -0.07, -L * 0.28));                   // trigger guard
+      g.add(box(0.01, 0.014, 0.014, metal, 0, 0.075, -L * 0.04));                 // rear sight
+      g.add(box(0.01, 0.014, 0.014, metal, 0, 0.075, -L * 0.76));                 // front sight
+      if (key === 'revolver' || key === 'handcannon') {
+        g.add(cyl(0.05, 0.1, mid, 0, 0.0, -L * 0.3));                             // cylinder drum
+        g.add(cyl(0.02, L * 0.3, metal, 0, 0.0, -L * 0.88));                      // barrel
+        if (key === 'handcannon') g.add(box(0.07, 0.07, L * 0.5, body, 0, 0.0, -L * 0.62));
+      } else {
+        g.add(cyl(0.017, 0.05, dark, 0, 0.01, -L - 0.02));                        // muzzle
+      }
+      if (key === 'machinepist') g.add(box(0.04, 0.2, 0.05, dark, 0, -0.2, -L * 0.3)); // extended mag
+      tip.z = -L - (key === 'revolver' || key === 'handcannon' ? 0.0 : 0.04);
       break;
-    case 'shotgun':
-      g.add(box(0.06, 0.05, 0.22, lambert(0x3a2615), 0, -0.05, -L * 0.62));
-      g.add(box(0.05, 0.08, L * 0.28, lambert(0x3a2615), 0, -0.01, L * 0.14));
+    }
+    case 'smg': case 'rifle': {
+      const rifle = def.kind === 'rifle';
+      g.add(box(0.065, 0.1, L * 0.5, body, 0, 0, -L * 0.32));                     // receiver
+      g.add(box(0.07, 0.07, L * 0.3, mid, 0, 0.0, -L * 0.62));                    // handguard
+      g.add(cyl(0.02, L * 0.34, metal, 0, 0.02, -L * 0.9));                       // barrel
+      g.add(cyl(0.028, 0.07, dark, 0, 0.02, -L - 0.03));                          // muzzle brake
+      const stock = box(0.05, 0.1, L * 0.3, dark, 0, -0.02, L * 0.12); stock.rotation.x = 0.05; stock.userData.stock = 1; g.add(stock);
+      const mag = box(0.04, rifle ? 0.17 : 0.2, 0.06, dark, 0, -0.14, -L * 0.34); mag.rotation.x = rifle ? 0.12 : 0; g.add(mag);
+      const grip = box(0.045, 0.12, 0.06, dark, 0, -0.1, -L * 0.1); grip.rotation.x = 0.25; g.add(grip);
+      g.add(box(0.03, 0.04, L * 0.3, dark, 0, 0.07, -L * 0.34));                  // top rail
+      g.add(box(0.02, 0.035, 0.03, metal, 0, 0.1, -L * 0.2));                     // rear sight
+      g.add(box(0.015, 0.045, 0.015, metal, 0, 0.1, -L * 0.84));                  // front post
+      g.add(box(0.07, 0.015, 0.05, metal, 0.0, 0.008, -L * 0.18).translateX(0.0)); // ejection port glint
+      tip.z = -L - 0.06;
       break;
-    case 'sniper':
-      g.add(box(0.05, 0.08, L * 0.28, dark, 0, -0.01, L * 0.14));
-      g.add(box(0.045, 0.045, 0.32, dark, 0, 0.075, -L * 0.35));
-      g.add(box(0.06, 0.06, 0.04, dark, 0, 0.075, -L * 0.35 - 0.17));
+    }
+    case 'shotgun': {
+      g.add(box(0.07, 0.1, L * 0.35, body, 0, 0, -L * 0.2));                      // receiver
+      g.add(cyl(0.03, L * 0.62, metal, 0, 0.02, -L * 0.68));                      // barrel
+      g.add(cyl(0.026, L * 0.5, dark, 0, -0.035, -L * 0.62));                     // magazine tube
+      g.add(box(0.075, 0.06, 0.2, wood, 0, -0.035, -L * 0.52));                   // pump
+      const stock = box(0.06, 0.12, L * 0.3, wood, 0, -0.03, L * 0.14); stock.rotation.x = 0.08; stock.userData.stock = 1; g.add(stock);
+      g.add(box(0.045, 0.1, 0.055, dark, 0, -0.095, -L * 0.1));                   // grip
+      g.add(box(0.015, 0.025, 0.015, metal, 0, 0.065, -L * 0.98));                // bead
+      tip.z = -L - 0.02;
       break;
-    default: break; // pistol
+    }
+    case 'lmg': {
+      g.add(box(0.08, 0.12, L * 0.5, body, 0, 0, -L * 0.3));
+      g.add(box(0.08, 0.08, L * 0.28, mid, 0, 0.0, -L * 0.62));
+      g.add(cyl(0.028, L * 0.34, metal, 0, 0.02, -L * 0.9));
+      g.add(cyl(0.04, 0.08, dark, 0, 0.02, -L - 0.03));
+      g.add(box(0.1, 0.13, 0.13, dark, 0, -0.13, -L * 0.34));                     // box mag
+      const stock = box(0.055, 0.11, L * 0.3, dark, 0, -0.02, L * 0.12); stock.userData.stock = 1; g.add(stock);
+      const grip = box(0.045, 0.12, 0.06, dark, 0, -0.11, -L * 0.1); grip.rotation.x = 0.25; g.add(grip);
+      g.add(box(0.015, 0.14, 0.015, metal, -0.03, -0.09, -L * 0.82).rotateZ(0.5)); // bipod leg
+      g.add(box(0.015, 0.14, 0.015, metal, 0.03, -0.09, -L * 0.82).rotateZ(-0.5));
+      g.add(box(0.05, 0.05, 0.28, dark, 0, 0.09, -L * 0.34));                     // carry handle / optic
+      tip.z = -L - 0.07;
+      break;
+    }
+    case 'sniper': {
+      g.add(box(0.06, 0.1, L * 0.4, body, 0, 0, -L * 0.28));
+      g.add(cyl(0.022, L * 0.55, metal, 0, 0.02, -L * 0.72));
+      g.add(cyl(0.032, 0.08, dark, 0, 0.02, -L - 0.03));
+      const stock = box(0.06, 0.13, L * 0.3, wood, 0, -0.03, L * 0.1); stock.rotation.x = 0.06; stock.userData.stock = 1; g.add(stock);
+      g.add(box(0.04, 0.09, 0.06, dark, 0, -0.095, -L * 0.1));
+      g.add(box(0.04, 0.12, 0.05, dark, 0, -0.11, -L * 0.34));                    // mag
+      g.add(cyl(0.036, 0.36, dark, 0, 0.11, -L * 0.34));                          // scope tube
+      g.add(cyl(0.048, 0.07, mid, 0, 0.11, -L * 0.34 - 0.2));                     // objective bell
+      g.add(cyl(0.042, 0.06, mid, 0, 0.11, -L * 0.34 + 0.2));                     // eyepiece
+      g.add(box(0.02, 0.05, 0.03, dark, 0, 0.07, -L * 0.28));                     // mounts
+      g.add(box(0.02, 0.05, 0.03, dark, 0, 0.07, -L * 0.42));
+      g.add(box(0.012, 0.012, 0.09, metal, 0.04, 0.05, -L * 0.18));               // bolt handle
+      tip.z = -L - 0.06;
+      break;
+    }
+    default: g.add(box(0.06, 0.09, L * 0.6, body, 0, 0, -L * 0.3)); break;
   }
   if (view) {
-    g.add(box(0.085, 0.085, 0.11, skin, 0, -0.11, -L * 0.1));                       // right hand
-    const fa = box(0.09, 0.09, 0.5, skin, 0.03, -0.2, L * 0.3); fa.rotation.x = -0.4; g.add(fa);
-    if (def.kind !== 'pistol') g.add(box(0.085, 0.085, 0.1, skin, 0, -0.065, -L * 0.55)); // support hand
+    for (const ch of g.children) if (ch.userData.stock) ch.visible = false;
+    const sleeve = lambert(0x0d69ac), skin = lambert(0xf5cd30);
+    const rh = box(0.08, 0.08, 0.1, skin, 0, -0.1, -L * 0.08);
+    g.add(rh);
+    const fa = box(0.095, 0.095, 0.5, sleeve, 0.03, -0.19, L * 0.32); fa.rotation.x = -0.4; g.add(fa);   // right sleeve
+    const cuff = box(0.1, 0.1, 0.05, lambert(0x084a7a), 0.02, -0.14, L * 0.12); cuff.rotation.x = -0.4; g.add(cuff);
+    if (def.kind !== 'pistol') {
+      const sx = def.kind === 'shotgun' ? -L * 0.52 : def.kind === 'sniper' ? -L * 0.5 : -L * 0.6;
+      g.add(box(0.085, 0.085, 0.1, skin, 0, -0.06, sx));                                              // support hand
+      const lf = box(0.09, 0.09, 0.45, sleeve, -0.06, -0.15, sx + 0.28); lf.rotation.x = -0.25; lf.rotation.y = 0.18; g.add(lf);
+    }
   }
-  g.userData.muzzle = new THREE.Vector3(0, 0.012, -L);
+  g.userData.muzzle = new THREE.Vector3(0, 0.015, tip.z);
   return g;
 }
 
@@ -98,7 +174,7 @@ export function makePlayerModel(shirt, pants) {
     if (api.gunId === id) return;
     api.gunId = id;
     if (api.gun) hand.remove(api.gun);
-    api.gun = makeGunModel(def, false);
+    api.gun = makeGunModel(def, false, id);
     api.gun.rotation.x = -Math.PI / 2;
     hand.add(api.gun);
   };

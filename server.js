@@ -41,9 +41,12 @@ const server = http.createServer((req, res) => {
 });
 
 // ------------------------------------------------------------------ state
-const MAP = S.getMap();
-const boxes = MAP.boxes;
-const spawns = MAP.spawns;
+let mapIndex = 0;
+let MAP = S.getMap(mapIndex);
+let boxes = MAP.boxes;
+let spawns = MAP.spawns;
+const nextMapIndex = () => (mapIndex + 1) % S.MAP_NAMES.length;
+const mapInfo = () => ({ map: mapIndex, next: nextMapIndex() });
 const players = new Map();
 let nextId = 1;
 let phase = 'active';
@@ -105,16 +108,18 @@ function endRound() {
     p.state = 'lobby'; p.streak = 0; p.shield = 0; p.respawnAt = phaseEnds;
   }
   grenades = [];
-  broadcast({ t: 'phase', phase, endsAt: phaseEnds });
+  broadcast({ t: 'phase', phase, endsAt: phaseEnds, ...mapInfo() });
   rosterDirty = true;
 }
-function startRound() {
+function startRound(rotate = true) {
   phase = 'active';
   phaseEnds = Date.now() + ROUND_MS;
+  if (rotate) { mapIndex = nextMapIndex(); MAP = S.getMap(mapIndex); boxes = MAP.boxes; spawns = MAP.spawns; }
+  grenades = [];
   for (const p of players.values()) {
     p.kills = 0; p.deaths = 0; p.streak = 0; p.bestStreak = 0; p.deployed = false; p.respawnAt = 0; p.state = 'lobby';
   }
-  broadcast({ t: 'phase', phase, endsAt: phaseEnds });
+  broadcast({ t: 'phase', phase, endsAt: phaseEnds, ...mapInfo() });
   rosterDirty = true;
 }
 
@@ -327,6 +332,13 @@ function explode(g) {
 function tick() {
   const t = Date.now();
   const dt = 1 / S.TICK_HZ;
+  if (players.size === 0) {
+    // nobody here: hold a fresh full round so the first arrival never joins a half-spent clock
+    if (phase === 'break') startRound(false);
+    phaseEnds = t + ROUND_MS;
+    grenades = [];
+    return;
+  }
   if (t >= phaseEnds) { if (phase === 'active') endRound(); else startRound(); }
   for (const p of players.values()) {
     if (p.state !== 'alive') continue;
@@ -372,7 +384,7 @@ wss.on('connection', (ws) => {
       if (me) return;
       if (players.size >= S.MAX_PLAYERS) { ws.send(JSON.stringify({ t: 'full' })); return; }
       me = newPlayer(ws, m.name, m.loadout);
-      send(me, { t: 'welcome', id: me.id, st: Date.now(), phase, endsAt: phaseEnds, roster: rosterList() });
+      send(me, { t: 'welcome', id: me.id, st: Date.now(), phase, endsAt: phaseEnds, ...mapInfo(), roster: rosterList() });
       rosterDirty = true;
       return;
     }
