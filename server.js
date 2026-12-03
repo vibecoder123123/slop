@@ -155,7 +155,7 @@ function deploy(p, loadout) {
 function damage(v, a, dmg, hs, wid) {
   const t = Date.now();
   if (v.state !== 'alive' || t < v.protUntil) return;
-  if (v.secret && ((v.fall || 0) > 1 || t < (v.landAt || 0) + 500)) return; // mace users are immune while dropping and for a moment after landing
+  if (v.secret && (t < (v.airUntil || 0) || (v.fall || 0) > 1 || t < (v.landAt || 0) + 500)) return; // mace users are immune the whole time they are airborne (rising or falling, bots and players alike) and for a moment after landing
   const at = S.tierFor(a.streak);
   if (at && a !== v) dmg *= at.dmg;
   const vt = S.tierFor(v.streak);
@@ -615,6 +615,8 @@ wss.on('connection', (ws) => {
           me.lastSt = now;
           if (bad) { send(me, { t: 'tp', x: me.x, y: me.y, z: me.z }); break; }
           me.spd = hd / el;
+          me.airN = Math.abs(ny - me.y) > 0.01 ? (me.airN || 0) + 1 : 0;      // sustained vertical movement = in the air (jump, wind launch, fall)
+          if (me.airN >= 2) me.airUntil = now + 220;
           if (Math.abs(ny - me.y) < 0.004 && me.peakY - ny > 0.8) { me.landFall = me.peakY - ny; me.landAt = now; }
           if (Math.abs(ny - me.y) < 0.004 || me.peakY === undefined) me.peakY = ny;       // standing still vertically = grounded
           else if (ny > me.peakY) me.peakY = ny;
