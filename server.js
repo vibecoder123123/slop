@@ -194,6 +194,11 @@ function kill(v, a, wid, hs) {
       send(a, { t: 'tier', name: tier.name, at: tier.at });
     }
   }
+  if (a !== v && a.bot) { // bots build killstreaks too (buffs only, no coins, no ranking)
+    a.streak = Math.min(a.streak + 1, 12);
+    const tier = S.tierFor(a.streak);
+    if (tier && tier.at === a.streak) { a.hp = Math.min(S.MAX_HP, a.hp + 25); if (tier.over) a.shield = Math.max(a.shield, tier.over); }
+  }
   broadcast({ t: 'kill', k: a.id, kn: a.name, v: v.id, vn: v.name, w: wid, hs: hs ? 1 : 0, ks: a.streak, vs: lost, self: a === v ? 1 : 0 });
   send(v, { t: 'died', by: a.id, byName: a.name, w: wid, hp: Math.max(0, Math.ceil(a.hp)), self: a === v ? 1 : 0, respawnAt: v.respawnAt, lost });
   rosterDirty = true;
