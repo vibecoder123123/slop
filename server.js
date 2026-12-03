@@ -346,7 +346,7 @@ function addBot() {
 }
 function syncBots() {
   const real = realCount();
-  const want = real > 0 ? Math.max(0, BOT_TARGET - real) : 0;
+  const want = real === 1 ? Math.max(0, BOT_TARGET - 1) : 0; // bots only keep a lone player company; any second real player removes them all
   const bots = [...players.values()].filter((p) => p.bot);
   for (let i = bots.length; i < want; i++) addBot();
   if (bots.length > want) {
