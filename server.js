@@ -141,11 +141,11 @@ function deploy(p, loadout) {
   const t = Date.now();
   if (phase !== 'active' || p.state !== 'lobby' || t < p.respawnAt) { send(p, { t: 'denied', why: phase !== 'active' ? 'break' : 'wait' }); return; }
   p.loadout = S.sanitizeLoadout(loadout || p.loadout);
-  const sp = pickSpawn(p);
+  const sp = process.env.TEST_FIXED_SPAWN ? { x: spawns[0].x + (p.id % 2) * 2, z: spawns[0].z } : pickSpawn(p); // TEST_FIXED_SPAWN is for automated tests only
   p.x = sp.x; p.y = 0; p.z = sp.z;
   p.yaw = Math.atan2(p.x, p.z); p.pitch = 0;
   p.state = 'alive'; p.hp = S.MAX_HP; p.shield = 0; p.shieldExp = 0; p.deployed = true;
-  p.cw = 'p'; p.itemCd = [0, 0]; p.adrenUntil = 0; p.protUntil = t + S.SPAWN_PROTECT_MS; p.hist = [];
+  p.peakY = 0; p.fall = 0; p.cw = 'p'; p.itemCd = [0, 0]; p.adrenUntil = 0; p.protUntil = t + S.SPAWN_PROTECT_MS; p.hist = [];
   p.lastShot = { p: 0, s: 0 };
   send(p, { t: 'spawn', x: r2(p.x), y: 0, z: r2(p.z), yaw: p.yaw, prot: S.SPAWN_PROTECT_MS });
   rosterDirty = true;
@@ -214,7 +214,7 @@ function rewind(q, ts) {
 }
 
 function handleShoot(p, m) {
-  if (p.state !== 'alive' || phase !== 'active') return;
+  if (p.state !== 'alive' || phase !== 'active' || p.secret) return; // secret mode = no gun, melee only
   const key = m.s === 's' ? 's' : 'p';
   const wid = p.loadout[key];
   const w = S.WEAPONS[wid];
@@ -291,6 +291,15 @@ function stepGrenades(dt) {
   const keep = [];
   for (const g of grenades) {
     g.fuse -= dt;
+    if (g.wind) { // flies straight, bursts on anything solid or when it reaches a player
+      const stepx = g.vx * dt, stepy = g.vy * dt, stepz = g.vz * dt;
+      g.x += stepx; g.y += stepy; g.z += stepz;
+      let burst = g.fuse <= 0 || Math.abs(g.x) > S.ARENA + 2 || Math.abs(g.z) > S.ARENA + 2;
+      for (const b of boxes) { if (g.x > b.minx && g.x < b.maxx && g.y > b.miny && g.y < b.maxy && g.z > b.minz && g.z < b.maxz) { burst = true; g.x -= stepx; g.y -= stepy; g.z -= stepz; break; } }
+      if (!burst) for (const q of players.values()) { if (q.state === 'alive' && q !== g.owner && Math.hypot(q.x - g.x, q.y + 0.9 - g.y, q.z - g.z) < 1.1) { burst = true; break; } }
+      if (burst) windBurst(g); else keep.push(g);
+      continue;
+    }
     g.vy -= 20 * dt;
     for (let sub = 0; sub < 2; sub++) {
       const h = dt / 2;
@@ -328,6 +337,86 @@ function explode(g) {
   }
 }
 
+
+// ------------------------------------------------------------------ secret gear (unlocked with a code): spear, mace, wind charges
+const SECRET_CODE = String(process.env.SECRET_CODE || 'ningle').toLowerCase();
+const MELEE = {
+  spear: { reach: 4.2, cd: 650 },
+  mace: { reach: 3.4, cd: 1100 },
+};
+function handleMelee(p, m) {
+  if (!p.secret || p.state !== 'alive' || phase !== 'active') return;
+  const k = m.k === 'mace' ? 'mace' : 'spear';
+  const def = MELEE[k], t = Date.now();
+  if (t < (p['cd_' + k] || 0)) return;
+  p['cd_' + k] = t + def.cd * 0.9;
+  p.protUntil = 0;
+  let d = (m.d || []).map(Number);
+  if (d.length !== 3 || d.some((v) => !Number.isFinite(v))) return;
+  const l = Math.hypot(d[0], d[1], d[2]) || 1; d = d.map((v) => v / l);
+  const ox = p.x, oy = p.y + S.P.EYE, oz = p.z;
+  let best = null, bt = 1e9;
+  for (const q of players.values()) {
+    if (q === p || q.state !== 'alive') continue;
+    const cx = q.x - ox, cy = q.y + 0.9 - oy, cz = q.z - oz;
+    const proj = cx * d[0] + cy * d[1] + cz * d[2];
+    if (proj < 0 || proj > def.reach + 0.4) continue;
+    const px = cx - proj * d[0], py = cy - proj * d[1], pz = cz - proj * d[2];
+    if (Math.hypot(px, py, pz) > 0.95) continue;
+    const dist = Math.hypot(cx, cy, cz);
+    const hit = S.rayWorld(boxes, ox, oy, oz, cx / dist, cy / dist, cz / dist, dist - 0.3);
+    if (hit >= 0) continue;
+    if (proj < bt) { bt = proj; best = q; }
+  }
+  let smash = 0;
+  if (k === 'mace') {
+    const fall = p.fall || 0;
+    if (fall > 1.2) { smash = fall; p.peakY = p.y; p.fall = 0; }
+  }
+  broadcast({ t: 'swing', id: p.id, k, hit: best ? 1 : 0, sm: smash > 0 ? 1 : 0 });
+  if (!best) return;
+  let dmg;
+  if (k === 'spear') dmg = 24 + Math.min(10, p.spd || 0) / 10 * 22;       // faster = harder lunge
+  else if (smash > 0) dmg = 28 + Math.min(smash, 16) * 9;                  // minecraft-style: damage grows with the fall
+  else dmg = 14;
+  if (smash > 0) {
+    broadcast({ t: 'wburst', x: r2(best.x), y: r2(best.y + 0.2), z: r2(best.z), big: 1 });
+    send(p, { t: 'kb', vx: 0, vy: 7, vz: 0 }); // bounce off the hit
+  }
+  damage(best, p, dmg, false, k);
+}
+function windBurst(g) {
+  const R = 3.6;
+  broadcast({ t: 'wburst', x: r2(g.x), y: r2(g.y), z: r2(g.z) });
+  for (const q of players.values()) {
+    if (q.state !== 'alive') continue;
+    const cx = q.x - g.x, cy = q.y + 0.9 - g.y, cz = q.z - g.z;
+    const d = Math.hypot(cx, cy, cz);
+    if (d >= R) continue;
+    if (d > 0.4) {
+      const hit = S.rayWorld(boxes, g.x, g.y, g.z, cx / d, cy / d, cz / d, d - 0.2);
+      if (hit >= 0) continue;
+    }
+    const f = 1 - d / R, hl = Math.hypot(cx, cz) || 1;
+    const self = q === g.owner;
+    const vx = (cx / hl) * (self ? 5 : 11) * f, vz = (cz / hl) * (self ? 5 : 11) * f;
+    const vy = self ? 10.5 + 6 * f : 6 + 6 * f;
+    if (q.bot) { q.vx += vx; q.vz += vz; q.vy = vy; q.onGround = false; }
+    else send(q, { t: 'kb', vx, vy, vz });
+    if (!self) damage(q, g.owner, 4 * f, false, 'wind');
+  }
+}
+function handleWind(p, m) {
+  if (!p.secret || p.state !== 'alive' || phase !== 'active') return;
+  const t = Date.now();
+  if (t < (p.cd_wind || 0)) return;
+  p.cd_wind = t + 1300;
+  p.protUntil = 0;
+  let d = (m.d || []).map(Number);
+  if (d.length !== 3 || d.some((v) => !Number.isFinite(v))) return;
+  const l = Math.hypot(d[0], d[1], d[2]) || 1; d = d.map((v) => v / l);
+  grenades.push({ id: nextGid++, owner: p, wind: true, x: p.x + d[0] * 0.6, y: p.y + S.P.EYE + d[1] * 0.6, z: p.z + d[2] * 0.6, vx: d[0] * 26, vy: d[1] * 26, vz: d[2] * 26, fuse: 2.5 });
+}
 
 // ------------------------------------------------------------------ bots (just for fun: no coins, no streaks, no ranking)
 const BOT_TARGET = process.env.BOTS !== undefined ? Number(process.env.BOTS) : 6; // total players to aim for; each real player replaces one bot
@@ -457,7 +546,7 @@ function tick() {
     if (t < p.protUntil) fl |= 4;
     ps.push([p.id, r2(p.x), r2(p.y), r2(p.z), r2(p.yaw), r2(p.pitch), Math.ceil(p.hp), Math.ceil(p.shield), p.streak, p.loadout[p.cw === 's' ? 's' : 'p'], fl]);
   }
-  const gs = grenades.map((g) => [g.id, r2(g.x), r2(g.y), r2(g.z)]);
+  const gs = grenades.map((g) => [g.id, r2(g.x), r2(g.y), r2(g.z), g.wind ? 1 : 0]);
   broadcast({ t: 's', st: t, ps, gs });
   if (rosterDirty && t - lastRoster > 400) sendRoster();
   else if (t - lastRoster > 3000) sendRoster();
@@ -512,12 +601,19 @@ wss.on('connection', (ws) => {
           }
           me.lastSt = now;
           if (bad) { send(me, { t: 'tp', x: me.x, y: me.y, z: me.z }); break; }
+          me.spd = hd / el;
+          if (Math.abs(ny - me.y) < 0.004 || me.peakY === undefined) me.peakY = ny;       // standing still vertically = grounded
+          else if (ny > me.peakY) me.peakY = ny;
+          me.fall = Math.max(0, me.peakY - ny);
           me.x = nx; me.y = ny; me.z = nz;
           me.yaw = Number(m.yaw) || 0; me.pitch = clamp(Number(m.pitch) || 0, -1.6, 1.6);
           me.cw = m.w === 's' ? 's' : 'p'; }
         break;
       case 'shoot': handleShoot(me, m); break;
       case 'item': handleItem(me, m); break;
+      case 'melee': handleMelee(me, m); break;
+      case 'wind': handleWind(me, m); break;
+      case 'code': if (String(m.c || '').trim().toLowerCase() === SECRET_CODE) { me.secret = typeof m.set === 'boolean' ? m.set : !me.secret; send(me, { t: 'unlocked', on: me.secret ? 1 : 0 }); } else send(me, { t: 'badcode' }); break; // entering the code toggles secret mode on/off
       case 'ping': send(me, { t: 'pong', c: m.c }); break;
     }
   } catch (e) { console.error('msg error', e); } });

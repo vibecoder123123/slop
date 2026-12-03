@@ -252,6 +252,19 @@ function genRooftops() {
   return B.finish(4, { sky: 0x261a4d, fog: [35, 115], hemi: [0xb4c0ff, 0x4a4470, 2.3], sun: [0xb9b0ff, 1.5], ground: 0x34344a, clouds: false });
 }
 
+// per-map lighting (used by the client): sun/moon position + shadows, plus lamps / skylights / neon for enclosed or night maps
+const LIGHTING = [
+  { sunPos: [45, 70, 30], hemiK: 0.62, sunK: 1.35 },
+  { sunPos: [-65, 42, 25], hemiK: 0.55, sunK: 1.45 },
+  { sunPos: [0, 80, 0], hemiK: 0.3, sunK: 0,
+    lamps: [[-22, -22], [22, -22], [-22, 22], [22, 22], [0, -34], [0, 34], [-36, 0], [36, 0]].map(([x, z]) => [x, 12.3, z, 0xffd9a0, 380]),
+    spots: [[-14, 0], [14, 0], [0, -18], [0, 18]].map(([x, z]) => [x, 12.7, z, 0xcfe6ff, 2600]) },
+  { sunPos: [-55, 60, 40], hemiK: 0.62, sunK: 1.35 },
+  { sunPos: [30, 80, -40], hemiK: 0.5, sunK: 0.9,
+    lamps: [[-22, 9, -22, 0xff2d95], [22, 9, 22, 0x00e5ff], [-22, 9, 22, 0xb6ff00], [22, 9, -22, 0xff2d95], [0, 9, 0, 0x00e5ff], [-44, 8, 0, 0xffd23f], [44, 8, 0, 0xffd23f]].map(([x, y, z, c]) => [x, y, z, c, 3200]) },
+];
+export function getLighting(i) { return LIGHTING[((i % LIGHTING.length) + LIGHTING.length) % LIGHTING.length]; }
+
 const GEN = [genZiggurat, genCanyon, genWarehouse, genFortress, genRooftops];
 const _maps = {};
 export function getMap(i = 0) {

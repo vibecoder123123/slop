@@ -1,6 +1,6 @@
 // game.js — Block Kills client
 import * as THREE from '/three/three.module.min.js';
-import { WEAPONS, ITEMS, TIERS, tierFor, P, MOVE, ARENA, MAX_HP, PRIMARIES, SECONDARIES, getMap, MAP_NAMES, moveAndCollide, rayWorld, sanitizeLoadout } from '/shared.js';
+import { WEAPONS, ITEMS, TIERS, tierFor, P, MOVE, ARENA, MAX_HP, PRIMARIES, SECONDARIES, getMap, getLighting, MAP_NAMES, moveAndCollide, rayWorld, sanitizeLoadout } from '/shared.js';
 import { initAudio, sfx, toggleMute } from '/audio.js';
 import { makePlayerModel, makeGunModel, makeTag, updateTag, lambert } from '/models.js';
 
@@ -14,7 +14,7 @@ const DEG = Math.PI / 180;
 // ------------------------------------------------------------------ save data (coins + unlocks live in this browser)
 const SAVE_KEY = 'blockkills.v1';
 const defXh = () => ({ color: '#ffffff', size: 8, gap: 6, thick: 2, opacity: 100, outline: true, dot: false, tstyle: false });
-const defSave = () => ({ name: '', coins: 0, owned: { carbine: 1, pistol: 1, medkit: 1 }, loadout: { p: 'carbine', s: 'pistol', i1: 'medkit', i2: null }, sens: 1, crosshair: defXh(), stats: { kills: 0, deaths: 0, best: 0 } });
+const defSave = () => ({ name: '', coins: 0, owned: { carbine: 1, pistol: 1, medkit: 1 }, loadout: { p: 'carbine', s: 'pistol', i1: 'medkit', i2: null }, sens: 1, crosshair: defXh(), stats: { kills: 0, deaths: 0, best: 0 }, code: '' });
 let save = defSave();
 try { const s = JSON.parse(localStorage.getItem(SAVE_KEY) || '{}'); save = Object.assign(defSave(), s); save.owned = Object.assign({ carbine: 1, pistol: 1, medkit: 1 }, s.owned || {}); save.loadout = sanitizeLoadout(save.loadout); save.stats = Object.assign({ kills: 0, deaths: 0, best: 0 }, s.stats || {}); save.crosshair = Object.assign(defXh(), s.crosshair || {}); } catch {}
 function persist() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch {} }
@@ -24,6 +24,8 @@ for (const k of ['p', 's', 'i1', 'i2']) if (save.loadout[k] && !save.owned[save.
 // ------------------------------------------------------------------ three.js setup
 const canvas = $('c');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x8fd3ff);
@@ -35,7 +37,12 @@ const hemi = new THREE.HemisphereLight(0xffffff, 0x7a9a68, 1.7);
 scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xfff4d6, 2.0);
 sun.position.set(30, 60, 20);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+const sc = sun.shadow.camera; sc.left = -78; sc.right = 78; sc.top = 78; sc.bottom = -78; sc.near = 5; sc.far = 260;
+sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.06;
 scene.add(sun);
+const lightGroup = new THREE.Group(); scene.add(lightGroup);
 function resize() { renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); }
 addEventListener('resize', resize); resize();
 
@@ -70,13 +77,29 @@ function loadMap(i) {
   scene.background = new THREE.Color(th.sky);
   scene.fog = new THREE.Fog(th.sky, th.fog[0], th.fog[1]);
   hemi.color.set(th.hemi[0]); hemi.groundColor.set(th.hemi[1]); hemi.intensity = th.hemi[2];
-  sun.color.set(th.sun[0]); sun.intensity = th.sun[1];
+  const L = getLighting(i);
+  hemi.intensity = th.hemi[2] * L.hemiK;
+  sun.color.set(th.sun[0]); sun.intensity = th.sun[1] * L.sunK; sun.castShadow = L.sunK > 0;
+  sun.position.set(L.sunPos[0], L.sunPos[1], L.sunPos[2]);
+  for (const ch of [...lightGroup.children]) { lightGroup.remove(ch); if (ch.shadow && ch.shadow.map) ch.shadow.map.dispose(); }
+  const glow = (x, y, z, c, w, h) => { const m = new THREE.Mesh(BOXGEO, new THREE.MeshBasicMaterial({ color: c })); m.scale.set(w, h, w); m.position.set(x, y, z); lightGroup.add(m); };
+  for (const [x, y, z, c, I] of L.lamps || []) {
+    const pl = new THREE.PointLight(c, I, 0, 2); pl.position.set(x, y - 0.6, z); lightGroup.add(pl);
+    glow(x, y + (th.indoor ? 0.35 : 0), z, c, th.indoor ? 2.4 : 0.9, th.indoor ? 0.3 : 0.9);
+  }
+  for (const [x, y, z, c, I] of L.spots || []) { // skylights: pools of light with real shadows
+    const sl = new THREE.SpotLight(c, I, 0, 0.5, 0.65, 2); sl.position.set(x, y, z); sl.target.position.set(x, 0, z);
+    sl.castShadow = true; sl.shadow.mapSize.set(512, 512); sl.shadow.bias = -0.001; sl.shadow.camera.near = 1; sl.shadow.camera.far = 30;
+    lightGroup.add(sl, sl.target);
+    glow(x, y + 0.45, z, c, 5, 0.2);
+  }
   for (const b of MAP.boxes) {
     const w = b.maxx - b.minx, h = b.maxy - b.miny, d = b.maxz - b.minz;
     let mat;
     if (b.g) { const t = studTexture(th.ground).clone(); t.needsUpdate = true; t.repeat.set(w / 2, d / 2); mat = new THREE.MeshLambertMaterial({ map: t }); }
     else mat = lambert(b.c);
     const m = new THREE.Mesh(BOXGEO, mat);
+    m.castShadow = !b.g && !b.ceil; m.receiveShadow = true;
     m.scale.set(w, h, d);
     m.position.set((b.minx + b.maxx) / 2, (b.miny + b.maxy) / 2, (b.minz + b.maxz) / 2);
     worldGroup.add(m);
@@ -132,6 +155,7 @@ function ensureRemote(id) {
   let e = remotes.get(id);
   if (e) return e;
   const model = makePlayerModel(SHIRTS[id % SHIRTS.length], PANTS[(id >> 1) % PANTS.length]);
+  model.group.traverse((o) => { if (o.isMesh) o.castShadow = true; });
   const tag = makeTag();
   tag.sprite.position.set(0, 2.3, 0);
   model.group.add(tag.sprite);
@@ -251,6 +275,8 @@ function updateFX(dt) {
 const grenadeMeshes = new Map();
 const grenadeGeo = new THREE.SphereGeometry(0.15, 8, 6);
 const grenadeMat = new THREE.MeshLambertMaterial({ color: 0x2f4f2f });
+const windGeo = new THREE.IcosahedronGeometry(0.22, 0);
+const windMat = new THREE.MeshBasicMaterial({ color: 0xcdf3ff });
 
 // ------------------------------------------------------------------ viewmodel
 const vm = new THREE.Group();
@@ -295,6 +321,7 @@ function connect() {
   ws.onopen = () => {
     reconnectDelay = 1000;
     send({ t: 'join', name: save.name, loadout: activeLoadout });
+    if (save.code && save.secretOn) send({ t: 'code', c: save.code, set: true });
   };
   ws.onmessage = (ev) => { let m; try { m = JSON.parse(ev.data); } catch { return; } onMsg(m); };
   const hostName = wsUrl().replace(/^wss?:\/\//, '').split('/')[0];
@@ -346,6 +373,15 @@ function onMsg(m) {
     case 'tier': showBanner(m.at + ' KILL STREAK', m.name.toUpperCase() + ' unlocked'); sfx.tier(); break;
     case 'fx': onFx(m); break;
     case 'boom': onBoom(m); break;
+    case 'unlocked': setSecret(!!m.on); if (pendingCode) {
+        save.code = m.on ? pendingCode : save.code; persist(); pendingCode = '';
+        notice(m.on ? '🔓 Secret mode ON: Spear [V] · Mace [X] · Wind Charges [C]' : '🔫 Secret mode OFF: gun back', m.on ? '#7CFC9A' : '#ffd23f');
+        $('codeMsg').textContent = m.on ? '✅ ON: V spear · X mace · C wind (enter code again to switch off)' : '🔫 OFF (enter code again to switch on)';
+      } break;
+    case 'badcode': if (pendingCode) { pendingCode = ''; $('codeMsg').textContent = '❌ Wrong code'; sfx.deny(); } else { save.code = ''; save.secretOn = false; persist(); } break;
+    case 'kb': me.vx += m.vx; me.vz += m.vz; me.vy = m.vy; me.onGround = false; kbT = 0.7; break;
+    case 'wburst': onWindBurst(m); break;
+    case 'swing': if (m.id !== myId && m.sm) sfx.boom(); break;
     case 'itemok': sfx.item(); if (m.id === 'medkit') notice('+45 HP', '#4cd964'); break;
     case 'roundEnd': onRoundEnd(m); break;
     case 'denied': if (m.why === 'wait') sfx.deny(); if (!me.alive && document.pointerLockElement) document.exitPointerLock(); break;
@@ -378,7 +414,7 @@ function onSnapshot(m) {
   for (const g of m.gs) {
     gseen.add(g[0]);
     let gm = grenadeMeshes.get(g[0]);
-    if (!gm) { gm = new THREE.Mesh(grenadeGeo, grenadeMat); scene.add(gm); grenadeMeshes.set(g[0], gm); }
+    if (!gm) { gm = new THREE.Mesh(g[4] ? windGeo : grenadeGeo, g[4] ? windMat : grenadeMat); scene.add(gm); grenadeMeshes.set(g[0], gm); }
     gm.position.set(g[1], g[2], g[3]);
   }
   for (const [id, gm] of grenadeMeshes) if (!gseen.has(id)) { scene.remove(gm); grenadeMeshes.delete(id); }
@@ -455,7 +491,7 @@ function onHurt(m) {
 function onKillFeed(m) {
   const feed = $('killfeed');
   const d = document.createElement('div');
-  const wname = m.w === 'grenade' ? '💣' : (WEAPONS[m.w] ? WEAPONS[m.w].name : '');
+  const wname = m.w === 'grenade' ? '💣' : m.w === 'spear' ? '🔱 Spear' : m.w === 'mace' ? '🔨 Mace' : m.w === 'wind' ? '🌀 Wind' : (WEAPONS[m.w] ? WEAPONS[m.w].name : '');
   d.textContent = m.self ? m.vn + ' blew themselves up' : m.kn + '  [' + wname + ']' + (m.hs ? ' 🎯' : '') + '  ' + m.vn + (m.ks >= 3 ? '   🔥' + m.ks : '');
   if (m.k === myId || m.v === myId) d.className = 'me';
   feed.appendChild(d);
@@ -485,6 +521,90 @@ function onFx(m) {
   }
   const dist = Math.hypot(m.o[0] - me.x, m.o[2] - me.z);
   if (w && dist < 90) sfx.shot(w.kind, clamp(1 - dist / 90, 0.05, 0.7));
+}
+
+// ------------------------------------------------------------------ secret gear (code "ningle"): spear [V], mace [X], wind charge [C]
+let secretOn = false, pendingCode = '', kbT = 0;
+function setSecret(on) {
+  secretOn = on; save.secretOn = on; persist();
+  $('secretHud').classList.toggle('hidden', !on);
+  vm.visible = !on; // no gun in hand while secret mode is on
+  if (on) { mouseDown = false; ads = false; }
+}
+const secCd = { spear: 0, mace: 0, wind: 0 }, secTotal = { spear: 650, mace: 1100, wind: 1300 };
+const mvm = new THREE.Group(); camera.add(mvm); mvm.visible = false; mvm.scale.setScalar(0.5);
+let mvmKind = '', swingT = 0;
+function buildMelee(kind) {
+  const g = new THREE.Group();
+  const wood = lambert(0x6b4423), metal = lambert(0xc9d1d9), dark = lambert(0x2b2f36), gold = lambert(0xffd23f), blue = lambert(0x58c7ff);
+  const bx = (w, h, d, m, x, y, z) => { const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); o.position.set(x, y, z); g.add(o); return o; };
+  if (kind === 'spear') {
+    bx(0.05, 0.05, 1.5, wood, 0, 0, -0.55);        // shaft
+    bx(0.07, 0.07, 0.12, gold, 0, 0, 0.12);         // grip wrap
+    bx(0.08, 0.08, 0.3, metal, 0, 0, -1.4);          // blade
+    bx(0.05, 0.05, 0.15, metal, 0, 0, -1.62);        // tip
+    bx(0.16, 0.04, 0.06, metal, 0, 0, -1.25);        // crossguard
+  } else {
+    bx(0.06, 0.06, 0.95, wood, 0, 0, -0.3);          // handle
+    bx(0.07, 0.07, 0.1, gold, 0, 0, 0.2);
+    bx(0.3, 0.3, 0.3, dark, 0, 0, -0.85);            // head
+    bx(0.34, 0.1, 0.34, metal, 0, 0, -0.85);         // band
+    bx(0.1, 0.1, 0.1, blue, 0, 0, -1.05);            // glowing core
+    for (const [x, y, z] of [[0.19, 0, 0], [-0.19, 0, 0], [0, 0.19, 0], [0, -0.19, 0]]) bx(0.08, 0.08, 0.08, metal, x, y, -0.85 + z);
+  }
+  return g;
+}
+const meleeCache = {};
+function showMelee(kind) {
+  if (mvmKind !== kind) { while (mvm.children.length) mvm.remove(mvm.children[0]); meleeCache[kind] = meleeCache[kind] || buildMelee(kind); mvm.add(meleeCache[kind]); mvmKind = kind; }
+  mvm.visible = true; swingT = 0.001; vm.visible = false; // the gun is put away while swinging
+}
+function updateMelee(dt) {
+  if (swingT <= 0) return;
+  swingT += dt;
+  const dur = mvmKind === 'mace' ? 0.5 : 0.32, k = Math.min(1, swingT / dur);
+  if (mvmKind === 'spear') { // thrust forward
+    const z = -0.25 - Math.sin(k * Math.PI) * 0.6;
+    mvm.position.set(0.28, -0.22, z); mvm.rotation.set(0.04, 0.1, 0);
+  } else { // overhead slam
+    const a = -1.2 + Math.sin(Math.min(1, k * 1.15) * Math.PI) * 1.9;
+    mvm.position.set(0.3, -0.28 + Math.sin(k * Math.PI) * 0.1, -0.5); mvm.rotation.set(a * 0.8, 0, 0.15);
+  }
+  if (k >= 1) { swingT = 0; mvm.visible = false; vm.visible = !secretOn; }
+}
+function secretReady() { return secretOn && me.alive && locked && phase === 'active'; }
+function doMelee(kind) {
+  if (!secretReady()) return;
+  const now = performance.now();
+  if (now < secCd[kind]) { sfx.deny(); return; }
+  secCd[kind] = now + secTotal[kind];
+  viewBasis();
+  send({ t: 'melee', k: kind, d: [r3(_f.x), r3(_f.y), r3(_f.z)] });
+  showMelee(kind); kick = kind === 'mace' ? 0.5 : 0.3; protUntil = 0;
+  sfx.click();
+}
+function doWind() {
+  if (!secretReady()) return;
+  const now = performance.now();
+  if (now < secCd.wind) { sfx.deny(); return; }
+  secCd.wind = now + secTotal.wind;
+  viewBasis();
+  send({ t: 'wind', d: [r3(_f.x), r3(_f.y), r3(_f.z)] });
+  kick = 0.35; protUntil = 0; sfx.item();
+}
+function onWindBurst(m) {
+  spawnBurst(m.x, m.y, m.z, [0xffffff, 0xbfefff, 0x9be7ff], m.big ? 26 : 16, m.big ? 9 : 6, 0.2);
+  const d = Math.hypot(m.x - me.x, m.y - me.y, m.z - me.z);
+  if (d < 30) { sfx.boom(); if (d < 14) shake = Math.max(shake, (m.big ? 0.5 : 0.25) * (1 - d / 14)); }
+}
+function updateSecretHud() {
+  if (!secretOn) return;
+  const now = performance.now();
+  for (const [k, id] of [['spear', 'sV'], ['mace', 'sX'], ['wind', 'sC']]) {
+    const el = $(id), left = Math.max(0, secCd[k] - now);
+    el.style.opacity = left > 0 ? 0.35 : 1;
+    el.dataset.cd = left > 0 ? (left / 1000).toFixed(1) : '';
+  }
 }
 function onBoom(m) {
   spawnExplosion(m.x, m.y, m.z);
@@ -776,6 +896,9 @@ document.addEventListener('keydown', (e) => {
   else if (e.code === 'Digit2') switchTo('s');
   else if (e.code === 'KeyR') startReload();
   else if (e.code === 'KeyQ') useItem(0);
+  else if (e.code === 'KeyV' && !e.repeat) doMelee('spear');
+  else if (e.code === 'KeyX' && !e.repeat) doMelee('mace');
+  else if (e.code === 'KeyC' && !e.repeat) doWind();
   else if (e.code === 'KeyE') useItem(1);
   else if (e.code === 'Minus') { save.sens = Math.max(0.2, save.sens - 0.1); persist(); notice('Sensitivity ' + save.sens.toFixed(1)); }
   else if (e.code === 'Equal') { save.sens = Math.min(3, save.sens + 0.1); persist(); notice('Sensitivity ' + save.sens.toFixed(1)); }
@@ -862,9 +985,13 @@ function updateMe(dt) {
   const l = Math.hypot(wx, wz); if (l > 1) { wx /= l; wz /= l; }
   const hasIn = (fw !== 0 || st !== 0);
   const ctl = me.onGround ? (hasIn ? 26 : 48) : 2.5; // snappy start/stop on the ground, floaty in the air
-  if (me.onGround && !hasIn) { me.vx = 0; me.vz = 0; } // instant stop, no ice sliding
-  me.vx += (wx * speed - me.vx) * Math.min(1, ctl * dt);
-  me.vz += (wz * speed - me.vz) * Math.min(1, ctl * dt);
+  kbT = Math.max(0, kbT - dt);
+  if (kbT > 0) { if (hasIn) { me.vx += wx * 6 * dt; me.vz += wz * 6 * dt; } } // knocked back: keep the momentum
+  else {
+    if (me.onGround && !hasIn) { me.vx = 0; me.vz = 0; } // instant stop, no ice sliding
+    me.vx += (wx * speed - me.vx) * Math.min(1, ctl * dt);
+    me.vz += (wz * speed - me.vz) * Math.min(1, ctl * dt);
+  }
   if (me.onGround) { me.vy = Math.max(me.vy, -1); if (keys.Space && locked) { me.vy = MOVE.JUMP; me.onGround = false; } }
   me.vy -= MOVE.GRAV * dt;
   moveAndCollide(me, dt, MAP.boxes);
@@ -874,7 +1001,7 @@ function updateMe(dt) {
   if (me.onGround && hs > 2) { stepT -= dt * (hs / 6); if (stepT <= 0) { stepT = 0.38; sfx.step(); } }
   // shooting
   if (locked && switchT <= 0) {
-    const want = mouseDown && (w.auto || !firedClick);
+    const want = !secretOn && mouseDown && (w.auto || !firedClick);
     if (want && fireCd <= 0 && !reloading && !(sprinting && false)) {
       if (ammo[slot] > 0) {
         doShoot(); ammo[slot]--; fireCd = 1 / w.rof; if (!w.auto) firedClick = true;
@@ -894,7 +1021,7 @@ function updateMe(dt) {
   // viewmodel
   setViewGun(activeLoadout[slot]);
   const scoped = w.scope && adsT > 0.85;
-  vm.visible = !scoped;
+  vm.visible = !scoped && !secretOn && swingT <= 0;
   $('scope').style.display = scoped ? 'block' : 'none';
   $('crosshair').style.display = scoped || adsT > 0.6 && w.ads === 0 ? 'none' : 'block';
   const rp = reloading ? Math.sin((1 - reloadT / reloadTotal) * Math.PI) : 0;
@@ -928,6 +1055,7 @@ function frame() {
   const dt = Math.min(0.05, (t - last) / 1000); last = t; time += dt;
   fpsN++; fpsT += dt; if (fpsT >= 1) { fps = fpsN; fpsN = 0; fpsT = 0; }
   if (me.alive) updateMe(dt); else updateLobbyCam(dt);
+  updateMelee(dt); updateSecretHud();
   updateRemotes(dt);
   updateFX(dt);
   if (me.alive) updateHUD();
@@ -968,6 +1096,15 @@ for (const [id, k] of [['xhSize', 'size'], ['xhGap', 'gap'], ['xhThick', 'thick'
 for (const [id, k] of [['xhOutline', 'outline'], ['xhDot', 'dot'], ['xhT', 'tstyle']])
   $(id).addEventListener('change', (e) => { save.crosshair[k] = e.target.checked; persist(); applyCrosshair(); });
 $('xhReset').addEventListener('click', () => { save.crosshair = defXh(); persist(); syncXhUi(); applyCrosshair(); });
+function redeemCode() {
+  const c = $('codeIn').value.trim();
+  if (!c) return;
+  pendingCode = c; $('codeMsg').textContent = '…';
+  if (ws && ws.readyState === 1) send({ t: 'code', c });
+  else { pendingCode = ''; $('codeMsg').textContent = 'Not connected yet'; }
+}
+$('codeBtn').addEventListener('click', redeemCode);
+$('codeIn').addEventListener('keydown', (e) => { e.stopPropagation(); if (e.code === 'Enter') redeemCode(); });
 $('xhBtn').addEventListener('click', () => { syncXhUi(); applyCrosshair(); $('xhModal').classList.remove('hidden'); });
 $('xhClose').addEventListener('click', () => $('xhModal').classList.add('hidden'));
 syncXhUi(); applyCrosshair();
