@@ -334,6 +334,8 @@ const BOT_TARGET = process.env.BOTS !== undefined ? Number(process.env.BOTS) : 6
 const BOT_NAMES = ['Rex', 'Blocky', 'Noob', 'Pixel', 'Tank', 'Ziggy', 'Brick', 'Lego', 'Turbo', 'Dummy', 'Chunk', 'Stud'];
 const BOT_KITS = [['carbine', 'pistol'], ['smg', 'pistol'], ['shotgun', 'pistol'], ['ar', 'revolver'], ['carbine', 'machinepist'], ['smg', 'revolver']];
 const realCount = () => { let n = 0; for (const p of players.values()) if (!p.bot) n++; return n; };
+// real players that are actually talking to us (a half-dead ghost socket from a reconnect must not count)
+const presentCount = () => { const t = Date.now(); let n = 0; for (const p of players.values()) if (!p.bot && t - (p.lastMsg || 0) < 8000) n++; return n; };
 function addBot() {
   const used = new Set([...players.values()].map((p) => p.name));
   const nm = BOT_NAMES.filter((n) => !used.has('BOT ' + n));
@@ -345,7 +347,7 @@ function addBot() {
   rosterDirty = true;
 }
 function syncBots() {
-  const real = realCount();
+  const real = presentCount();
   const want = real === 1 ? Math.max(0, BOT_TARGET - 1) : 0; // bots only keep a lone player company; any second real player removes them all
   const bots = [...players.values()].filter((p) => p.bot);
   for (let i = bots.length; i < want; i++) addBot();
@@ -461,6 +463,7 @@ function tick() {
   else if (t - lastRoster > 3000) sendRoster();
 }
 setInterval(() => { try { tick(); } catch (e) { console.error('tick error', e); } }, 1000 / S.TICK_HZ);
+setInterval(syncBots, 3000);
 process.on('uncaughtException', (e) => console.error('uncaught', e));
 process.on('unhandledRejection', (e) => console.error('unhandled', e));
 
@@ -472,6 +475,7 @@ wss.on('connection', (ws) => {
   ws.on('pong', () => { ws.isAlive = true; ws.missed = 0; });
   ws.on('message', (raw) => { try {
     ws.isAlive = true; ws.missed = 0; // any traffic proves the link is alive
+    if (me) me.lastMsg = Date.now();
     let m;
     try { m = JSON.parse(raw); } catch { return; }
     if (!m || typeof m.t !== 'string') return;
@@ -483,7 +487,7 @@ wss.on('connection', (ws) => {
     if (m.t === 'join') {
       if (me) return;
       if (realCount() >= S.MAX_PLAYERS) { ws.send(JSON.stringify({ t: 'full' })); return; }
-      me = newPlayer(ws, m.name, m.loadout);
+      me = newPlayer(ws, m.name, m.loadout); me.lastMsg = Date.now();
       syncBots();
       send(me, { t: 'welcome', id: me.id, st: Date.now(), phase, endsAt: phaseEnds, ...mapInfo(), roster: rosterList() });
       rosterDirty = true;
