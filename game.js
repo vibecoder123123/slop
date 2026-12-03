@@ -740,6 +740,7 @@ function catalogIds() {
   return [...Object.keys(ITEMS).sort((a, b) => ITEMS[a].cost - ITEMS[b].cost), 'none'];
 }
 const wIcon = (w) => (w.kind === 'sniper' ? '🎯' : w.kind === 'shotgun' ? '💥' : '🔫');
+let buyArmed = null, buyTimer = 0; // buying needs two clicks so a stray click can't spend coins
 function renderCatalog() {
   const box = $('catalog'); box.innerHTML = '';
   for (const id of catalogIds()) {
@@ -752,7 +753,7 @@ function renderCatalog() {
     const ic = document.createElement('div'); ic.className = 'ic'; ic.textContent = id === 'none' ? '∅' : (WEAPONS[id] ? wIcon(def) : def.icon);
     const nm = document.createElement('div'); nm.textContent = def ? def.name : 'None';
     const pr = document.createElement('div'); pr.className = 'pr';
-    pr.textContent = eq ? 'EQUIPPED' : owned ? 'OWNED' : '🪙 ' + def.cost;
+    pr.textContent = eq ? 'EQUIPPED' : owned ? 'OWNED' : buyArmed === id ? 'CLICK AGAIN TO BUY' : '🪙 ' + def.cost;
     b.append(ic, nm, pr); box.appendChild(b);
   }
 }
@@ -822,6 +823,8 @@ $('catalog').addEventListener('click', (e) => {
   const def = id === 'none' ? null : (WEAPONS[id] || ITEMS[id]);
   if (def && !save.owned[id]) {
     if (save.coins < def.cost) { sfx.deny(); b.animate([{ transform: 'translateX(-4px)' }, { transform: 'translateX(4px)' }, { transform: 'none' }], { duration: 160 }); return; }
+    if (buyArmed !== id) { buyArmed = id; sfx.click(); clearTimeout(buyTimer); buyTimer = setTimeout(() => { buyArmed = null; renderCatalog(); }, 3000); renderCatalog(); return; }
+    buyArmed = null; clearTimeout(buyTimer);
     save.coins -= def.cost; save.owned[id] = 1; sfx.buy();
   } else sfx.click();
   equip(id); persist(); activeLoadout = sanitizeLoadout(save.loadout); renderAll();
