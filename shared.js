@@ -376,9 +376,9 @@ export function rayWorld(boxes, ox, oy, oz, dx, dy, dz, maxT) {
   return hit ? best : -1;
 }
 // ray vs a player standing with feet at (px,py,pz). returns {t, head} or null
-export function hitPlayer(ox, oy, oz, dx, dy, dz, px, py, pz) {
-  const th = rayAABB(ox, oy, oz, dx, dy, dz, px - 0.25, py + 1.35, pz - 0.25, px + 0.25, py + 1.8, pz + 0.25);
-  const tb = rayAABB(ox, oy, oz, dx, dy, dz, px - 0.4, py, pz - 0.4, px + 0.4, py + 1.35, pz + 0.4);
+export function hitPlayer(ox, oy, oz, dx, dy, dz, px, py, pz, hs = 1) { // hs < 1 = crouching (shorter body)
+  const th = rayAABB(ox, oy, oz, dx, dy, dz, px - 0.25, py + 1.35 * hs, pz - 0.25, px + 0.25, py + 1.8 * hs, pz + 0.25);
+  const tb = rayAABB(ox, oy, oz, dx, dy, dz, px - 0.4, py, pz - 0.4, px + 0.4, py + 1.35 * hs, pz + 0.4);
   if (th < 0 && tb < 0) return null;
   if (th >= 0 && (tb < 0 || th <= tb)) return { t: th, head: true };
   return { t: tb, head: false };

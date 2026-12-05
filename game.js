@@ -145,7 +145,7 @@ let locked = false;
 const keys = {};
 let ping = 0, fps = 0, shake = 0, time = 0, stepT = 0, protUntil = 0;
 
-let chudOn = false;
+let chudOn = false, crouching = false, crouchK = 0, holdPing = 0;
 const W = () => chudOn ? CHUD_GUN : WEAPONS[activeLoadout[slot]];
 
 // ------------------------------------------------------------------ remote players
@@ -213,6 +213,7 @@ function updateRemotes(dt) {
     e.model.bubble.visible = !!(e.fl & 4);
     e.model.shieldMesh.visible = !!(e.fl & 1);
     e.model.wings.visible = !!(e.fl & 8);
+    e.model.group.scale.y = e.fl & 32 ? 0.75 : 1;
     if (e.fl & 16) { e.fwT = (e.fwT || 0) - dt; if (e.fwT <= 0) { e.fwT = 0.05; spawnBurst(s.x, s.y + 1.1, s.z, [0xffd23f, 0xff7a3d, 0xdddddd], 2, 2.5, 0.14); } }
     const info = roster.get(e.id);
     updateTag(e.tag, info ? info.name : '...', e.hp + e.sh * 0.0, e.streak);
@@ -1093,9 +1094,10 @@ function updateMe(dt) {
   // movement
   let fw = (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0), st = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0);
   if (!locked) { fw = 0; st = 0; }
-  sprinting = !!keys.ShiftLeft && fw > 0 && adsT < 0.3 && locked;
+  crouching = !!keys.KeyZ && locked && !gliding; crouchK += ((crouching ? 1 : 0) - crouchK) * Math.min(1, dt * 12);
+  sprinting = !!keys.ShiftLeft && fw > 0 && adsT < 0.3 && locked && !crouching;
   const adren = me.fl & 2 ? ITEMS.adrenaline.speed : 1;
-  const speed = (sprinting ? MOVE.SPRINT : MOVE.WALK) * w.speed * (tier ? tier.speed : 1) * adren * (1 - adsT * 0.3);
+  const speed = (sprinting ? MOVE.SPRINT : MOVE.WALK) * w.speed * (tier ? tier.speed : 1) * adren * (1 - adsT * 0.3) * (crouching ? 0.45 : 1);
   let wx = -Math.sin(me.yaw) * fw + Math.cos(me.yaw) * st;
   let wz = -Math.cos(me.yaw) * fw - Math.sin(me.yaw) * st;
   const l = Math.hypot(wx, wz); if (l > 1) { wx /= l; wz /= l; }
@@ -1107,6 +1109,8 @@ function updateMe(dt) {
     if (dashPing <= 0) { dashPing = 0.08; viewBasis(); send({ t: 'melee', k: 'spear', cont: 1, d: [r3(_f.x), r3(_f.y), r3(_f.z)] }); }
   }
   kbT = Math.max(0, kbT - dt);
+  holdPing -= dt;
+  if (secretOn && keys.KeyV && locked && dashT <= 0 && holdPing <= 0 && Math.hypot(me.vx, me.vy, me.vz) > 5) { holdPing = 0.08; viewBasis(); send({ t: 'melee', k: 'spear', cont: 1, hold: 1, d: [r3(_f.x), r3(_f.y), r3(_f.z)] }); } // spear held out while moving fast keeps hitting
   if (dashT > 0) { /* velocity already set */ }
   else if (kbT > 0) { if (hasIn) { me.vx += wx * 6 * dt; me.vz += wz * 6 * dt; } } // knocked back: keep the momentum
   else if (!gliding) {
@@ -1142,7 +1146,7 @@ function updateMe(dt) {
   // camera
   const bob = me.onGround ? Math.sin(time * (sprinting ? 13 : 9)) * Math.min(1, hs / 6) * 0.025 * (1 - adsT) : 0;
   const sx = shake > 0 ? (Math.random() - 0.5) * shake * 0.3 : 0;
-  camera.position.set(me.x + sx, me.y + P.EYE + bob + sx, me.z);
+  camera.position.set(me.x + sx, me.y + P.EYE - crouchK * 0.5 + bob + sx, me.z);
   camera.rotation.set(viewPitch() + sx * 0.5, viewYaw(), 0);
   const baseFov = 80 + (sprinting ? 5 : 0) + (me.fl & 2 ? 6 : 0) + (gliding ? Math.min(14, Math.hypot(me.vx, me.vy, me.vz) * 0.9) : 0);
   const fov = baseFov / (1 + (w.zoom - 1) * adsT);
@@ -1175,7 +1179,7 @@ let lastSend = 0;
 function sendState(t) {
   if (!me.alive || t - lastSend < 33) return;
   lastSend = t;
-  send({ t: 'st', x: r3(me.x), y: r3(me.y), z: r3(me.z), yaw: r3(viewYaw()), pitch: r3(viewPitch()), w: slot, g: gliding ? 1 : 0, b: gliding && fws.length ? 1 : 0 });
+  send({ t: 'st', x: r3(me.x), y: r3(me.y), z: r3(me.z), yaw: r3(viewYaw()), pitch: r3(viewPitch()), w: slot, c: crouching ? 1 : 0, g: gliding ? 1 : 0, b: gliding && fws.length ? 1 : 0 });
 }
 let last = performance.now(), fpsN = 0, fpsT = 0;
 function frame() {

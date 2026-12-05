@@ -265,7 +265,7 @@ function handleShoot(p, m) {
         const cx = pos[0] - o[0], cy = pos[1] + 0.9 - o[1], cz = pos[2] - o[2];
         const tt = cx * dx + cy * dy + cz * dz;
         h = tt > 0 && Math.hypot(cx - dx * tt, cy - dy * tt, cz - dz * tt) <= S.CHUD_RADIUS ? { t: tt, head: false } : null;
-      } else h = S.hitPlayer(o[0], o[1], o[2], dx, dy, dz, pos[0], pos[1], pos[2]);
+      } else h = S.hitPlayer(o[0], o[1], o[2], dx, dy, dz, pos[0], pos[1], pos[2], q.crouch ? 0.75 : 1);
       if (h && h.t < bt) { bt = h.t; best = { q, head: h.head }; }
     }
     if (best) {
@@ -372,7 +372,8 @@ function handleMelee(p, m) {
   if (!p.secret || p.state !== 'alive' || phase !== 'active') return;
   const k = m.k === 'mace' ? 'mace' : 'spear';
   const def = MELEE[k], t = Date.now();
-  const cont = k === 'spear' && m.cont && t < (p.dashUntil || 0); // follow-up checks while a lunge is in progress
+  const hold = k === 'spear' && m.hold && (p.spd || 0) >= 5; // spear held out while moving fast (e.g. gliding) keeps hurting whoever you touch
+  const cont = k === 'spear' && ((m.cont && t < (p.dashUntil || 0)) || hold); // follow-up checks while a lunge is in progress
   if (!cont) {
     if (t < (p['cd_' + k] || 0)) return;
     p['cd_' + k] = t + (k === 'spear' ? 1350 : def.cd * 0.9);
@@ -386,7 +387,8 @@ function handleMelee(p, m) {
   let best = null, bt = 1e9;
   for (const q of players.values()) {
     if (q === p || q.state !== 'alive') continue;
-    if (k === 'spear' && p.dashHit && p.dashHit.has(q.id)) continue; // one hit per lunge
+    if (k === 'spear' && !hold && p.dashHit && p.dashHit.has(q.id)) continue; // one hit per lunge
+    if (hold && t - ((p.holdHit && p.holdHit.get(q.id)) || 0) < 900) continue;
     const cx = q.x - ox, cy = q.y + 0.9 - oy, cz = q.z - oz;
     const proj = cx * d[0] + cy * d[1] + cz * d[2];
     if (proj < 0 || proj > def.reach + 0.4) continue;
@@ -410,7 +412,7 @@ function handleMelee(p, m) {
   }
   if (!cont) broadcast({ t: 'swing', id: p.id, k, hit: best ? 1 : 0, sm: smash > 0 ? 1 : 0 });
   if (!best) return;
-  if (k === 'spear' && p.dashHit) p.dashHit.add(best.id);
+  if (hold) { (p.holdHit = p.holdHit || new Map()).set(best.id, t); } else if (k === 'spear' && p.dashHit) p.dashHit.add(best.id);
   let dmg;
   if (k === 'spear') dmg = 24 + Math.min(18, p.spd || 0) / 18 * 26;       // faster = harder lunge
   else if (smash > 0) dmg = 45 + Math.min(smash, 20) * 22;                  // minecraft-style: damage grows with the fall
@@ -581,6 +583,7 @@ function tick() {
     if (t < p.adrenUntil) fl |= 2;
     if (t < p.protUntil) fl |= 4;
     if (p.glide) fl |= 8;
+    if (p.crouch) fl |= 32;
     if (p.boost) fl |= 16;
     ps.push([p.id, r2(p.x), r2(p.y), r2(p.z), r2(p.yaw), r2(p.pitch), Math.ceil(p.hp), Math.ceil(p.shield), p.streak, p.loadout[p.cw === 's' ? 's' : 'p'], fl]);
   }
@@ -652,7 +655,7 @@ wss.on('connection', (ws, req) => {
           else if (ny > me.peakY) me.peakY = ny;
           me.fall = Math.max(0, me.peakY - ny);
           me.x = nx; me.y = ny; me.z = nz;
-          me.glide = me.ely && m.g ? 1 : 0; me.boost = me.glide && m.b ? 1 : 0;
+          me.crouch = m.c ? 1 : 0; me.glide = me.ely && m.g ? 1 : 0; me.boost = me.glide && m.b ? 1 : 0;
           me.yaw = Number(m.yaw) || 0; me.pitch = clamp(Number(m.pitch) || 0, -1.6, 1.6);
           me.cw = m.w === 's' ? 's' : 'p'; }
         break;
