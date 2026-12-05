@@ -1187,10 +1187,6 @@ $('xhReset').addEventListener('click', () => { save.crosshair = defXh(); persist
 function redeemCode() {
   const c = $('codeIn').value.trim();
   if (!c) return;
-  if (c.toLowerCase() === 'macefree') { // sets your coins to exactly 4300
-    save.coins = 4300; persist(); renderAll(); $('hCoins').textContent = 4300;
-    $('codeMsg').textContent = '✅ Coins set to 4300'; sfx.buy(); $('codeIn').value = ''; return;
-  }
   pendingCode = c; $('codeMsg').textContent = '…';
   if (ws && ws.readyState === 1) send({ t: 'code', c });
   else { pendingCode = ''; $('codeMsg').textContent = 'Not connected yet'; }
