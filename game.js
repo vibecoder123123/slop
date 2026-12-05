@@ -1094,7 +1094,7 @@ function updateMe(dt) {
   // movement
   let fw = (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0), st = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0);
   if (!locked) { fw = 0; st = 0; }
-  crouching = !!keys.KeyZ && locked && !gliding; crouchK += ((crouching ? 1 : 0) - crouchK) * Math.min(1, dt * 12);
+  crouching = !!(keys.KeyV && !secretOn || keys.KeyZ) && locked && !gliding; // V crouches (when the spear isn't on V); Z always does crouchK += ((crouching ? 1 : 0) - crouchK) * Math.min(1, dt * 12);
   sprinting = !!keys.ShiftLeft && fw > 0 && adsT < 0.3 && locked && !crouching;
   const adren = me.fl & 2 ? ITEMS.adrenaline.speed : 1;
   const speed = (sprinting ? MOVE.SPRINT : MOVE.WALK) * w.speed * (tier ? tier.speed : 1) * adren * (1 - adsT * 0.3) * (crouching ? 0.45 : 1);
