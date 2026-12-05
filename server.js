@@ -40,17 +40,30 @@ const server = http.createServer((req, res) => {
   });
 });
 
+const SECRET_CODE = String(process.env.SECRET_CODE || 'ningle').toLowerCase();
+const BUILD_ID = String(Date.now()); // changes every deploy; clients with an old page reload themselves
+const CHUD_CODE = String(process.env.CHUD_CODE || 'imtuff').toLowerCase(); // secret one-tap CHUD cannon
+const ELY_CODE = String(process.env.ELY_CODE || 'ningley').toLowerCase(); // toggles the elytra (works with any weapon)
+
+function send(p, obj) {
+  if (p.ws && p.ws.readyState === 1) p.ws.send(JSON.stringify(obj));
+}
+
+// ------------------------------------------------------------------ one game room (ffa / 1v1 / 2v2); each has its own players, map, clock
+function createRoom(roomKey, cfg) {
 // ------------------------------------------------------------------ state
-let mapIndex = Math.floor(Math.random() * S.MAP_NAMES.length); // start on a random map after every restart
+let mapIndex = cfg.maps[Math.floor(Math.random() * cfg.maps.length)]; // start on a random map after every restart
 let MAP = S.getMap(mapIndex);
 let boxes = MAP.boxes;
 let spawns = MAP.spawns;
-const nextMapIndex = () => (mapIndex + 1) % S.MAP_NAMES.length;
-const mapInfo = () => ({ map: mapIndex, next: nextMapIndex() });
+const nextMapIndex = () => cfg.maps[(cfg.maps.indexOf(mapIndex) + 1) % cfg.maps.length];
+const mapInfo = () => ({ map: mapIndex, next: nextMapIndex(), have: realCount(), need: cfg.need, mode: cfg.mode });
+const ally = (a, b) => !!cfg.teams && a.team >= 0 && a.team === b.team;
+let winLabel = '';
 const players = new Map();
 let nextId = 1;
-let phase = 'active';
-let phaseEnds = Date.now() + ROUND_MS;
+let phase = cfg.need > 1 ? 'wait' : 'active';
+let phaseEnds = Date.now() + cfg.roundMs;
 let grenades = [];
 let nextGid = 1;
 let rosterDirty = true;
@@ -76,7 +89,7 @@ function newPlayer(ws, name, loadout) {
     id: nextId++, ws, name: cleanName(name), state: 'lobby',
     x: 0, y: 0, z: 0, yaw: 0, pitch: 0, cw: 'p',
     hp: S.MAX_HP, shield: 0, shieldExp: 0,
-    kills: 0, deaths: 0, streak: 0, bestStreak: 0, deployed: false,
+    team: -1, kills: 0, deaths: 0, streak: 0, bestStreak: 0, deployed: false,
     loadout: S.sanitizeLoadout(loadout),
     lastShot: { p: 0, s: 0 }, itemCd: [0, 0], adrenUntil: 0,
     respawnAt: 0, protUntil: 0, lastDmg: 0, lastAct: Date.now(), hist: [], msgCount: 0, msgWindow: 0,
@@ -87,16 +100,20 @@ function newPlayer(ws, name, loadout) {
 
 // ------------------------------------------------------------------ rounds
 function rosterList() {
-  return [...players.values()].map((p) => [p.id, p.name, p.kills, p.deaths, p.streak, p.state === 'alive' ? 1 : 0]);
+  return [...players.values()].map((p) => [p.id, p.name, p.kills, p.deaths, p.streak, p.state === 'alive' ? 1 : 0, p.team]);
 }
 function sendRoster() {
   rosterDirty = false; lastRoster = Date.now();
   broadcast({ t: 'roster', r: rosterList() });
 }
 
+function teamKills(tm) { let n = 0; for (const q of players.values()) if (q.team === tm) n += q.kills; return n; }
+function teamNames(tm) { return [...players.values()].filter((q) => q.team === tm && !q.bot).map((q) => q.name).join(' + '); }
 function endRound() {
+  winLabel = '';
+  if (cfg.teams) { const a = teamKills(0), b = teamKills(1); winLabel = a === b ? 'DRAW' : (a > b ? teamNames(0) : teamNames(1)) + ' WIN' + (cfg.mode === 'd1' ? 'S' : ''); }
   phase = 'break';
-  phaseEnds = Date.now() + BREAK_MS;
+  phaseEnds = Date.now() + cfg.breakMs;
   const list = [...players.values()].filter((p) => !p.bot && (p.deployed || p.kills > 0 || p.deaths > 0));
   list.sort((a, b) => b.kills - a.kills || a.deaths - b.deaths || b.bestStreak - a.bestStreak);
   const top = list.slice(0, 8).map((p) => [p.name, p.kills, p.deaths, p.bestStreak]);
@@ -104,16 +121,23 @@ function endRound() {
   for (const p of players.values()) {
     const idx = list.indexOf(p);
     const rank = idx >= 0 ? idx + 1 : 0;
-    send(p, { t: 'roundEnd', top, rank, kills: p.kills, deaths: p.deaths, best: p.bestStreak, bonus: rank ? bonusFor(rank) : 0, endsAt: phaseEnds });
+    send(p, { t: 'roundEnd', top, rank, kills: p.kills, deaths: p.deaths, best: p.bestStreak, bonus: rank ? bonusFor(rank) : 0, endsAt: phaseEnds, win: winLabel });
     p.state = 'lobby'; p.streak = 0; p.shield = 0; p.respawnAt = phaseEnds;
   }
   grenades = [];
   broadcast({ t: 'phase', phase, endsAt: phaseEnds, ...mapInfo() });
   rosterDirty = true;
 }
+function toWait() {
+  phase = 'wait'; phaseEnds = Date.now() + cfg.roundMs; grenades = [];
+  for (const p of players.values()) { p.kills = 0; p.deaths = 0; p.streak = 0; p.bestStreak = 0; p.deployed = false; p.state = 'lobby'; p.respawnAt = 0; }
+  broadcast({ t: 'phase', phase, endsAt: phaseEnds, ...mapInfo() });
+  rosterDirty = true;
+}
+function sendWaitRoster(t) { if (rosterDirty || t - lastRoster > 1500) sendRoster(); }
 function startRound(rotate = true) {
   phase = 'active';
-  phaseEnds = Date.now() + ROUND_MS;
+  phaseEnds = Date.now() + cfg.roundMs;
   if (rotate) { mapIndex = nextMapIndex(); MAP = S.getMap(mapIndex); boxes = MAP.boxes; spawns = MAP.spawns; }
   grenades = [];
   for (const p of players.values()) {
@@ -125,7 +149,8 @@ function startRound(rotate = true) {
 
 // ------------------------------------------------------------------ spawning
 function pickSpawn(p) {
-  const scored = spawns.map((s) => {
+  const pool = cfg.teams && p.team >= 0 && MAP.teamSpawns ? MAP.teamSpawns[p.team] : spawns;
+  const scored = pool.map((s) => {
     let md = 1e9;
     for (const q of players.values()) {
       if (q === p || q.state !== 'alive') continue;
@@ -156,9 +181,11 @@ function damage(v, a, dmg, hs, wid) {
   const t = Date.now();
   if (v.state !== 'alive' || t < v.protUntil) return;
   if (v.secret && (t < (v.airUntil || 0) || (v.fall || 0) > 1 || t < (v.landAt || 0) + 500)) return; // mace users are immune the whole time they are airborne (rising or falling, bots and players alike) and for a moment after landing
-  const at = S.tierFor(a.streak);
+  if (a !== v && ally(a, v)) return; // no friendly fire
+  if (a.bot) dmg *= 0.6; // bots hit softer than players (shotguns especially were brutal at point blank)
+  const at = cfg.tiers ? S.tierFor(a.streak) : null;
   if (at && a !== v) dmg *= at.dmg;
-  const vt = S.tierFor(v.streak);
+  const vt = cfg.tiers ? S.tierFor(v.streak) : null;
   if (vt && vt.dr) dmg *= 1 - vt.dr;
   if (a === v) dmg *= 0.5;
   v.lastDmg = t;
@@ -212,6 +239,7 @@ function kill(v, a, wid, hs) {
   broadcast({ t: 'kill', k: a.id, kn: a.name, v: v.id, vn: v.name, w: wid, hs: hs ? 1 : 0, ks: a.streak, vs: lost, self: a === v ? 1 : 0 });
   send(v, { t: 'died', by: a.id, byName: a.name, w: wid, hp: Math.max(0, Math.ceil(a.hp)), self: a === v ? 1 : 0, respawnAt: v.respawnAt, lost });
   rosterDirty = true;
+  if (cfg.target && phase === 'active' && a !== v && a.team >= 0 && teamKills(a.team) >= cfg.target) endRound(); // first team to the kill target wins the round
 }
 
 // ------------------------------------------------------------------ shooting (server-side hit validation with lag rewind)
@@ -245,7 +273,7 @@ function handleShoot(p, m) {
   if (Math.hypot(o[0] - p.x, o[1] - (p.y + S.P.EYE), o[2] - p.z) > 3) return;
   const ts = clamp(Number(m.ts) || t, t - 600, t);
   const dirs = m.d.slice(0, w.pellets);
-  const targets = [...players.values()].filter((q) => q !== p && q.state === 'alive');
+  const targets = [...players.values()].filter((q) => q !== p && q.state === 'alive' && !ally(p, q));
   const agg = new Map();
   const fx = [];
   for (const d of dirs) {
@@ -360,10 +388,6 @@ function explode(g) {
 
 
 // ------------------------------------------------------------------ secret gear (unlocked with a code): spear, mace, wind charges
-const SECRET_CODE = String(process.env.SECRET_CODE || 'ningle').toLowerCase();
-const BUILD_ID = String(Date.now()); // changes every deploy; clients with an old page reload themselves
-const CHUD_CODE = String(process.env.CHUD_CODE || 'imtuff').toLowerCase(); // secret one-tap CHUD cannon
-const ELY_CODE = String(process.env.ELY_CODE || 'ningley').toLowerCase(); // toggles the elytra (works with any weapon)
 const MELEE = {
   spear: { reach: 4.2, cd: 650 },
   mace: { reach: 6, cd: 700 },
@@ -386,7 +410,7 @@ function handleMelee(p, m) {
   const ox = p.x, oy = p.y + S.P.EYE, oz = p.z;
   let best = null, bt = 1e9;
   for (const q of players.values()) {
-    if (q === p || q.state !== 'alive') continue;
+    if (q === p || q.state !== 'alive' || ally(p, q)) continue;
     if (k === 'spear' && !hold && p.dashHit && p.dashHit.has(q.id)) continue; // one hit per lunge
     if (hold && t - ((p.holdHit && p.holdHit.get(q.id)) || 0) < 900) continue;
     const cx = q.x - ox, cy = q.y + 0.9 - oy, cz = q.z - oz;
@@ -474,6 +498,7 @@ function addBot() {
   rosterDirty = true;
 }
 function syncBots() {
+  if (!cfg.bots) return;
   const real = presentCount();
   const want = real === 1 ? Math.max(0, BOT_TARGET - 1) : 0; // bots only keep a lone player company; any second real player removes them all
   const bots = [...players.values()].filter((p) => p.bot);
@@ -506,7 +531,7 @@ function botsThink(t, dt) {
       if (A.tgt !== tg.id) { A.tgt = tg.id; A.reactAt = t + 700 + Math.random() * 500; }
       if (!los) A.reactAt = Math.max(A.reactAt, t + 350);
       // aim
-      const err = (0.05 + vl * 0.003) * (A.moving ? 1.5 : 1);
+      const err = (0.09 + vl * 0.003) * (A.moving ? 1.6 : 1.2) * (vl < 9 ? 1.5 : 1); // bots get sloppy up close instead of laser-accurate
       const ax = vx / vl + (Math.random() - 0.5) * err * 2, ay = vy / vl + (Math.random() - 0.5) * err * 2, az = vz / vl + (Math.random() - 0.5) * err * 2;
       b.yaw = Math.atan2(-vx, -vz); b.pitch = clamp(Math.atan2(vy, Math.hypot(vx, vz)), -1.2, 1.2);
       if (los && t >= A.reactAt && dist < Math.min(40, Math.max(18, w.fe * 0.9))) {
@@ -560,9 +585,14 @@ function tick() {
   if (players.size === 0) {
     // nobody here: hold a fresh full round so the first arrival never joins a half-spent clock
     if (phase === 'break') startRound(false);
-    phaseEnds = t + ROUND_MS;
+    phaseEnds = t + cfg.roundMs;
     grenades = [];
     return;
+  }
+  if (cfg.need > 1) { // duel rooms wait for a full lobby, and drop back to waiting if someone leaves
+    const n = realCount();
+    if (phase === 'wait') { if (n >= cfg.need) startRound(false); else { phaseEnds = t + cfg.roundMs; return sendWaitRoster(t); } }
+    else if (n < cfg.need) { toWait(); return; }
   }
   if (t >= phaseEnds) { if (phase === 'active') endRound(); else startRound(); }
   for (const p of players.values()) {
@@ -573,7 +603,7 @@ function tick() {
     p.hist.push({ t, x: p.x, y: p.y, z: p.z });
     if (p.hist.length > 40) p.hist.shift();
   }
-  if (phase === 'active') botsThink(t, dt);
+  if (cfg.bots && phase === 'active') botsThink(t, dt);
   stepGrenades(dt);
   const ps = [];
   for (const p of players.values()) {
@@ -592,43 +622,17 @@ function tick() {
   if (rosterDirty && t - lastRoster > 400) sendRoster();
   else if (t - lastRoster > 3000) sendRoster();
 }
-setInterval(() => { try { tick(); } catch (e) { console.error('tick error', e); } }, 1000 / S.TICK_HZ);
-setInterval(syncBots, 3000);
-process.on('uncaughtException', (e) => console.error('uncaught', e));
-process.on('unhandledRejection', (e) => console.error('unhandled', e));
-
-// ------------------------------------------------------------------ websocket
-const wss = new WebSocketServer({ server, maxPayload: 8192, perMessageDeflate: false });
-// ban list: env BANNED = comma-separated names and/or IPs (case-insensitive). Joins are logged with name + IP so you can see who to ban.
-const BANNED = String(process.env.BANNED || '').toLowerCase().split(',').map((x) => x.trim()).filter(Boolean);
-wss.on('connection', (ws, req) => {
-  let me = null;
-  const ip = String((req && req.headers && req.headers['x-forwarded-for'] || (req && req.socket && req.socket.remoteAddress) || '')).split(',')[0].trim().toLowerCase();
-  ws.isAlive = true;
-  ws.on('pong', () => { ws.isAlive = true; ws.missed = 0; });
-  ws.on('message', (raw) => { try {
-    ws.isAlive = true; ws.missed = 0; // any traffic proves the link is alive
-    if (me) me.lastMsg = Date.now();
-    let m;
-    try { m = JSON.parse(raw); } catch { return; }
-    if (!m || typeof m.t !== 'string') return;
-    if (me) {
-      const t = Date.now();
-      if (t - me.msgWindow > 1000) { me.msgWindow = t; me.msgCount = 0; }
-      if (++me.msgCount > 250) return;
-    }
-    if (m.t === 'join') {
-      if (me) return;
-      { const nm = String(m.name || '').trim().toLowerCase(); console.log('JOIN', JSON.stringify(m.name), ip);
-        if (BANNED.includes(ip) || (nm && BANNED.includes(nm))) { ws.send(JSON.stringify({ t: 'full' })); ws.close(); return; } }
-      if (realCount() >= S.MAX_PLAYERS) { ws.send(JSON.stringify({ t: 'full' })); return; }
-      me = newPlayer(ws, m.name, m.loadout); me.lastMsg = Date.now();
-      syncBots();
-      send(me, { t: 'welcome', build: BUILD_ID, id: me.id, st: Date.now(), phase, endsAt: phaseEnds, ...mapInfo(), roster: rosterList() });
-      rosterDirty = true;
-      return;
-    }
-    if (!me) return;
+  // ---- room API used by the websocket layer
+  function join(ws, m) {
+    const me = newPlayer(ws, m.name, m.loadout); me.lastMsg = Date.now();
+    if (cfg.teams) { let c0 = 0, c1 = 0; for (const q of players.values()) { if (q === me) continue; if (q.team === 0) c0++; else if (q.team === 1) c1++; } me.team = c0 <= c1 ? 0 : 1; }
+    syncBots();
+    send(me, { t: 'welcome', build: BUILD_ID, id: me.id, st: Date.now(), phase, endsAt: phaseEnds, ...mapInfo(), team: me.team, target: cfg.target || 0, room: roomKey, roster: rosterList() });
+    if (cfg.need > 1) broadcast({ t: 'phase', phase, endsAt: phaseEnds, ...mapInfo() }, me);
+    rosterDirty = true;
+    return me;
+  }
+  function onMsg(me, m) {
     if (m.t === 'act' || m.t === 'deploy' || m.t === 'shoot' || m.t === 'item') me.lastAct = Date.now();
     switch (m.t) {
       case 'deploy': deploy(me, m.loadout); break;
@@ -666,16 +670,87 @@ wss.on('connection', (ws, req) => {
       case 'code': if (String(m.c || '').trim().toLowerCase() === CHUD_CODE) { me.chud = typeof m.set === 'boolean' ? m.set : !me.chud; send(me, { t: 'unlocked', on: me.chud ? 1 : 0, chud: 1 }); } else if (String(m.c || '').trim().toLowerCase() === ELY_CODE) { me.ely = typeof m.set === 'boolean' ? m.set : !me.ely; if (!me.ely) me.glide = me.boost = 0; send(me, { t: 'unlocked', on: me.ely ? 1 : 0, ely: 1 }); } else if (String(m.c || '').trim().toLowerCase() === SECRET_CODE) { me.secret = typeof m.set === 'boolean' ? m.set : !me.secret; send(me, { t: 'unlocked', on: me.secret ? 1 : 0 }); } else send(me, { t: 'badcode' }); break; // entering the code toggles secret mode on/off
       case 'ping': send(me, { t: 'pong', c: m.c }); break;
     }
+  }
+  function leave(me) {
+    players.delete(me.id); broadcast({ t: 'leave', id: me.id }); rosterDirty = true; syncBots();
+    if (cfg.need > 1) broadcast({ t: 'phase', phase, endsAt: phaseEnds, ...mapInfo() });
+  }
+  return { key: roomKey, cfg, players, tick, syncBots, realCount, join, onMsg, leave };
+}
+
+// ------------------------------------------------------------------ rooms / websocket
+const FFA_MAPS = [0, 1, 2, 3, 4];
+const DUEL_MAPS = S.MAP_NAMES.map((_, i) => i).filter((i) => i >= 5);
+const MODES = {
+  ffa: { mode: 'ffa', need: 1, maps: FFA_MAPS, roundMs: ROUND_MS, breakMs: BREAK_MS, bots: true, teams: false, tiers: true, target: 0 },
+  d1: { mode: 'd1', need: 2, maps: DUEL_MAPS, roundMs: 180000, breakMs: 8000, bots: false, teams: true, tiers: false, target: 7 },
+  d2: { mode: 'd2', need: 4, maps: DUEL_MAPS, roundMs: 240000, breakMs: 8000, bots: false, teams: true, tiers: false, target: 12 },
+};
+const rooms = new Map();
+let roomSeq = 1;
+function getRoom(key, mode) {
+  let r = rooms.get(key);
+  if (!r) { r = createRoom(key, MODES[mode]); rooms.set(key, r); }
+  return r;
+}
+function pickRoom(m) {
+  const mode = MODES[m.mode] ? m.mode : 'ffa';
+  const code = String(m.room || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 8);
+  const cap = mode === 'ffa' ? S.MAX_PLAYERS : MODES[mode].need;
+  if (code) { const r = getRoom(mode + ':' + code, mode); return r.realCount() >= cap ? null : r; }       // private room by code
+  if (mode === 'ffa') { const r = getRoom('ffa:pub', 'ffa'); return r.realCount() >= cap ? null : r; }
+  for (const r of rooms.values()) if (r.cfg.mode === mode && r.key.startsWith(mode + ':pub') && r.realCount() < cap) return r; // fill an open public duel first
+  return getRoom(mode + ':pub' + roomSeq++, mode);
+}
+setInterval(() => { for (const r of rooms.values()) { try { r.tick(); } catch (e) { console.error('tick error', e); } } }, 1000 / S.TICK_HZ);
+setInterval(() => { for (const r of rooms.values()) r.syncBots(); }, 3000);
+getRoom('ffa:pub', 'ffa'); // always keep the main room warm
+process.on('uncaughtException', (e) => console.error('uncaught', e));
+process.on('unhandledRejection', (e) => console.error('unhandled', e));
+
+const wss = new WebSocketServer({ server, maxPayload: 8192, perMessageDeflate: false });
+// ban list: env BANNED = comma-separated names and/or IPs (case-insensitive). Joins are logged with name + IP so you can see who to ban.
+const BANNED = String(process.env.BANNED || '').toLowerCase().split(',').map((x) => x.trim()).filter(Boolean);
+wss.on('connection', (ws, req) => {
+  let me = null, room = null;
+  const ip = String((req && req.headers && req.headers['x-forwarded-for'] || (req && req.socket && req.socket.remoteAddress) || '')).split(',')[0].trim().toLowerCase();
+  ws.isAlive = true;
+  ws.on('pong', () => { ws.isAlive = true; ws.missed = 0; });
+  ws.on('message', (raw) => { try {
+    ws.isAlive = true; ws.missed = 0; // any traffic proves the link is alive
+    if (me) me.lastMsg = Date.now();
+    let m;
+    try { m = JSON.parse(raw); } catch { return; }
+    if (!m || typeof m.t !== 'string') return;
+    if (me) {
+      const t = Date.now();
+      if (t - me.msgWindow > 1000) { me.msgWindow = t; me.msgCount = 0; }
+      if (++me.msgCount > 250) return;
+    }
+    if (m.t === 'join') {
+      if (me) return;
+      { const nm = String(m.name || '').trim().toLowerCase(); console.log('JOIN', JSON.stringify(m.name), ip, m.mode || 'ffa', m.room || '');
+        if (BANNED.includes(ip) || (nm && BANNED.includes(nm))) { ws.send(JSON.stringify({ t: 'full' })); ws.close(); return; } }
+      room = pickRoom(m);
+      if (!room) { ws.send(JSON.stringify({ t: 'full' })); return; }
+      me = room.join(ws, m);
+      return;
+    }
+    if (!me) return;
+    room.onMsg(me, m);
   } catch (e) { console.error('msg error', e); } });
   ws.on('close', () => {
-    if (me) { players.delete(me.id); broadcast({ t: 'leave', id: me.id }); rosterDirty = true; syncBots(); }
+    if (me && room) {
+      room.leave(me);
+      if (room.cfg.mode !== 'ffa' && room.players.size === 0) rooms.delete(room.key); // empty duel rooms disappear
+    }
   });
   ws.on('error', () => {});
 });
 const IDLE_MS = (Number(process.env.IDLE_MINUTES) || 5) * 60 * 1000;
 setInterval(() => {
   const t = Date.now();
-  for (const p of players.values()) {
+  for (const r of rooms.values()) for (const p of r.players.values()) {
     if (p.ws && t - p.lastAct > IDLE_MS) { send(p, { t: 'kicked' }); try { p.ws.close(); } catch {} }
   }
 }, 15000);
@@ -694,3 +769,4 @@ if (SELF && process.env.KEEPALIVE !== '0') {
 }
 
 server.listen(PORT, () => console.log('Block Kills server on :' + PORT));
+

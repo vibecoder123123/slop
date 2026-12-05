@@ -77,7 +77,7 @@ export function falloff(w, dist) {
 }
 
 // ---------------------------------------------------------------- maps (deterministic, rotated every round)
-export const MAP_NAMES = ['Ziggurat', 'Canyon Run', 'Warehouse', 'Fortress', 'Rooftops'];
+export const MAP_NAMES = ['Ziggurat', 'Canyon Run', 'Warehouse', 'Fortress', 'Rooftops', 'The Pit', 'Courtyard', 'Container Yard', 'Neon Box']; // 0-4 free-for-all, 5+ small duel arenas
 
 function mulberry32(a) {
   return function () {
@@ -256,6 +256,76 @@ function genRooftops() {
   return B.finish(4, { sky: 0x261a4d, fog: [35, 115], hemi: [0xb4c0ff, 0x4a4470, 2.3], sun: [0xb9b0ff, 1.5], ground: 0x34344a, clouds: false });
 }
 
+// ---------------------------------------------------------------- small duel arenas (1v1 / 2v2): a walled box inside the big shell, symmetric so neither side has the advantage
+function duelShell(B, half, wallC, groundC) {
+  B.add(0, -1, 0, (ARENA + 4) * 2, 1, (ARENA + 4) * 2, groundC, 'g');
+  const w = 2 * half + 4;
+  B.add(0, 0, -(half + 1), w, 40, 2, wallC); B.add(0, 0, half + 1, w, 40, 2, wallC);
+  B.add(-(half + 1), 0, 0, 2, 40, w, wallC); B.add(half + 1, 0, 0, 2, 40, w, wallC);
+}
+function duelFinish(B, index, theme, half) {
+  const m = B.finish(index, theme);
+  const sp = (x, z) => ({ x, y: 0, z });
+  const A = [sp(-half + 3, 0), sp(-half + 3, -6), sp(-half + 3, 6)];   // team 0 spawns on the left
+  const Bt = [sp(half - 3, 0), sp(half - 3, 6), sp(half - 3, -6)];     // team 1 on the right
+  m.teamSpawns = [A, Bt];
+  m.spawns = [...A, ...Bt];
+  return m;
+}
+function genPit() {
+  const B = builder(), h = 18;
+  duelShell(B, h, 0x6b5a46, 0x8a7358);
+  B.add(0, 0, 0, 4, 4.5, 4, 0x9c8667);                                   // central pillar
+  for (const sz of [1, -1]) {
+    B.add(0, 0, sz * 8, 2, 1.8, 7, 0xb59a74);                            // low walls in front of the pillar
+    B.add(-9, 0, sz * 11, 5, 2.4, 1.6, 0x7d6a50); B.add(9, 0, sz * 11, 5, 2.4, 1.6, 0x7d6a50);
+    B.add(0, 3, sz * 15, 14, 0.5, 4, 0xb59a74);                          // balconies along the long walls
+    B.stairs(0, sz * 15, 0, -sz, 2, 6, 4, 0.5, 0.75, 0, 0x9c8667);
+  }
+  return duelFinish(B, 5, { sky: 0xe8b277, fog: [30, 110], hemi: [0xffe9c4, 0x8a6a46, 1.6], sun: [0xffd9a0, 1.8], ground: 0x8a7358, clouds: false }, h);
+}
+function genCourtyard() {
+  const B = builder(), h = 20;
+  duelShell(B, h, 0xcfc7b8, 0x7fae6a);
+  B.add(0, 0, 0, 10, 2.5, 10, 0xe8dfcf);                                 // central dais
+  B.stairs(0, 0, 0, 1, 5, 5, 4, 0.5, 0.8, 0, 0xcfc7b8); B.stairs(0, 0, 0, -1, 5, 5, 4, 0.5, 0.8, 0, 0xcfc7b8);
+  for (const sx of [1, -1]) for (const sz of [1, -1]) {
+    B.add(sx * 12, 0, sz * 9, 3, 2.2, 3, 0xb48a5a);                      // crates
+    B.add(sx * 6, 0, sz * 14, 6, 3, 1.2, 0xcfc7b8);                      // hedge-height walls
+  }
+  B.add(-13, 0, 0, 1.2, 2.6, 8, 0xcfc7b8); B.add(13, 0, 0, 1.2, 2.6, 8, 0xcfc7b8); // cover in front of each spawn
+  return duelFinish(B, 6, { sky: 0x8fd3ff, fog: [60, 160], hemi: [0xffffff, 0x7a9a68, 1.7], sun: [0xfff4d6, 2.0], ground: 0x7fae6a, clouds: true }, h);
+}
+function genYard() {
+  const B = builder(), h = 20;
+  duelShell(B, h, 0x59626e, 0x6e7480);
+  const C = [0xc0392b, 0x2e6fb5, 0xe08a1e, 0x3a8a4a];
+  const cont = (x, z, rot, i) => { if (rot) B.add(x, 0, z, 2.6, 2.6, 8, C[i % 4]); else B.add(x, 0, z, 8, 2.6, 2.6, C[i % 4]); };
+  let i = 0;
+  for (const sz of [1, -1]) {
+    cont(-6, sz * 5, 0, i++); cont(6, sz * 5, 0, i++);
+    cont(0, sz * 12, 0, i++);
+    cont(-14, sz * 11, 1, i++); cont(14, sz * 11, 1, i++);
+  }
+  B.add(0, 0, 0, 3, 3.4, 3, 0x333a44);                                    // middle block
+  B.add(0, 2.6, 5, 8, 2.6, 2.6, 0xc0392b); B.add(0, 2.6, -5, 8, 2.6, 2.6, 0x2e6fb5); // stacked containers (jump up from the crates)
+  return duelFinish(B, 7, { sky: 0x9fb4c4, fog: [28, 105], hemi: [0xe3ebf7, 0x8a919e, 1.8], sun: [0xffffff, 1.4], ground: 0x6e7480, clouds: false }, h);
+}
+function genNeonBox() {
+  const B = builder(), h = 17;
+  duelShell(B, h, 0x1d1f33, 0x272a45);
+  const N = [0xff2d95, 0x00e5ff, 0xb6ff00, 0xffd23f];
+  for (const sz of [1, -1]) {
+    B.add(-5, 0, sz * 6, 1.4, 3, 8, N[(sz > 0 ? 0 : 1)]); B.add(5, 0, sz * 6, 1.4, 3, 8, N[(sz > 0 ? 1 : 0)]);
+    B.add(0, 0, sz * 12, 9, 1.9, 1.4, N[2]);
+    B.add(-12, 0, sz * 3, 3, 1.6, 3, N[3]); B.add(12, 0, sz * 3, 3, 1.6, 3, N[3]);
+  }
+  B.add(0, 3.2, 0, 8, 0.5, 8, 0x3a3f5c);                                  // floating centre platform
+  B.add(0, 0, 0, 1.4, 3.2, 1.4, 0x3a3f5c);
+  B.stairs(0, 0, 1, 0, 4, 6, 3, 0.5, 0.75, 0, 0x5a5f80);
+  return duelFinish(B, 8, { sky: 0x1a1233, fog: [26, 90], hemi: [0xb4c0ff, 0x4a4470, 2.1], sun: [0xb9b0ff, 1.2], ground: 0x272a45, clouds: false }, h);
+}
+
 // per-map lighting (used by the client): sun/moon position + shadows, plus lamps / skylights / neon for enclosed or night maps
 const LIGHTING = [
   { sunPos: [45, 70, 30], hemiK: 0.62, sunK: 1.35 },
@@ -266,10 +336,16 @@ const LIGHTING = [
   { sunPos: [-55, 60, 40], hemiK: 0.62, sunK: 1.35 },
   { sunPos: [30, 80, -40], hemiK: 0.5, sunK: 0.9,
     lamps: [[-22, 9, -22, 0xff2d95], [22, 9, 22, 0x00e5ff], [-22, 9, 22, 0xb6ff00], [22, 9, -22, 0xff2d95], [0, 9, 0, 0x00e5ff], [-44, 8, 0, 0xffd23f], [44, 8, 0, 0xffd23f]].map(([x, y, z, c]) => [x, y, z, c, 3200]) },
+  { sunPos: [30, 60, 20], hemiK: 0.6, sunK: 1.3 },
+  { sunPos: [35, 75, -25], hemiK: 0.62, sunK: 1.4 },
+  { sunPos: [0, 60, 0], hemiK: 0.5, sunK: 0.6,
+    lamps: [[-10, 9, -8, 0xffe0b0, 300], [10, 9, 8, 0xffe0b0, 300], [-10, 9, 8, 0xffe0b0, 300], [10, 9, -8, 0xffe0b0, 300]] },
+  { sunPos: [20, 70, 10], hemiK: 0.5, sunK: 0.8,
+    lamps: [[-12, 8, -8, 0xff2d95], [12, 8, 8, 0x00e5ff], [-12, 8, 8, 0xb6ff00], [12, 8, -8, 0xff2d95], [0, 8, 0, 0x00e5ff]].map(([x, y, z, c]) => [x, y, z, c, 260]) },
 ];
 export function getLighting(i) { return LIGHTING[((i % LIGHTING.length) + LIGHTING.length) % LIGHTING.length]; }
 
-const GEN = [genZiggurat, genCanyon, genWarehouse, genFortress, genRooftops];
+const GEN = [genZiggurat, genCanyon, genWarehouse, genFortress, genRooftops, genPit, genCourtyard, genYard, genNeonBox];
 const _maps = {};
 export function getMap(i = 0) {
   const n = MAP_NAMES.length;

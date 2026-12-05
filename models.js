@@ -186,13 +186,13 @@ export function makeTag() {
   sprite.scale.set(1.8, 0.45, 1); sprite.renderOrder = 5;
   return { sprite, canvas: c, ctx: c.getContext('2d'), tex, key: '' };
 }
-export function updateTag(t, name, hp, streak) {
-  const key = name + '|' + Math.ceil(hp) + '|' + streak;
+export function updateTag(t, name, hp, streak, col = '#fff') {
+  const key = name + '|' + Math.ceil(hp) + '|' + streak + '|' + col;
   if (key === t.key) return;
   t.key = key;
   const x = t.ctx;
   x.clearRect(0, 0, 256, 64);
-  x.font = 'bold 26px Arial'; x.textAlign = 'center'; x.lineWidth = 5; x.strokeStyle = '#000'; x.fillStyle = '#fff';
+  x.font = 'bold 26px Arial'; x.textAlign = 'center'; x.lineWidth = 5; x.strokeStyle = '#000'; x.fillStyle = col;
   x.strokeText(name, 128, 26); x.fillText(name, 128, 26);
   x.fillStyle = '#111'; x.fillRect(38, 36, 180, 14);
   const f = Math.max(0, Math.min(1, hp / 100));

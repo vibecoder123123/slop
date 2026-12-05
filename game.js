@@ -126,6 +126,7 @@ let ws = null, connected = false, myId = 0, reconnectTimer = 0, reconnectDelay =
 let clockOffset = Date.now() - performance.now();
 const estNow = () => performance.now() + clockOffset;
 let phase = 'active', phaseEnds = Date.now() + 300000;
+let gameMode = 'ffa', needN = 1, haveN = 1, myTeam = -1;
 const roster = new Map(); // id -> {name,kills,deaths,streak,alive}
 let rosterVersion = 0;
 let respawnAt = 0;
@@ -216,7 +217,7 @@ function updateRemotes(dt) {
     e.model.group.scale.y = e.fl & 32 ? 0.75 : 1;
     if (e.fl & 16) { e.fwT = (e.fwT || 0) - dt; if (e.fwT <= 0) { e.fwT = 0.05; spawnBurst(s.x, s.y + 1.1, s.z, [0xffd23f, 0xff7a3d, 0xdddddd], 2, 2.5, 0.14); } }
     const info = roster.get(e.id);
-    updateTag(e.tag, info ? info.name : '...', e.hp + e.sh * 0.0, e.streak);
+    updateTag(e.tag, info ? info.name : '...', e.hp + e.sh * 0.0, e.streak, info && myTeam >= 0 && info.team >= 0 ? (info.team === myTeam ? '#5dff7a' : '#ff6b5a') : '#fff');
     const dist = Math.hypot(s.x - me.x, s.z - me.z);
     e.tag.sprite.visible = dist < 70 && !(radar && false);
   }
@@ -324,7 +325,7 @@ function connect() {
   try { ws = new WebSocket(wsUrl()); } catch { scheduleReconnect(); return; }
   ws.onopen = () => {
     reconnectDelay = 1000;
-    send({ t: 'join', name: save.name, loadout: activeLoadout });
+    send({ t: 'join', name: save.name, loadout: activeLoadout, mode: save.mode || 'ffa', room: save.room || '' });
     if (save.code && save.secretOn) send({ t: 'code', c: save.code, set: true });
     if (save.chudCode && save.chudOn) send({ t: 'code', c: save.chudCode, set: true });
     if (save.elyCode && save.elyOn) send({ t: 'code', c: save.elyCode, set: true });
@@ -354,7 +355,7 @@ function onMsg(m) {
       if (m.build) { const sb = sessionStorage.getItem('bk.build'); if (sb && sb !== m.build) { sessionStorage.setItem('bk.build', m.build); location.reload(); return; } sessionStorage.setItem('bk.build', m.build); }
       connected = true; myId = m.id;
       clockOffset = m.st - performance.now();
-      phase = m.phase; phaseEnds = m.endsAt;
+      phase = m.phase; phaseEnds = m.endsAt; gameMode = m.mode || 'ffa'; needN = m.need || 1; haveN = m.have || 1; myTeam = m.team != null ? m.team : -1; updateModeBar();
       if (m.next != null) nextIdx = m.next;
       if (m.map != null && m.map !== mapIdx) loadMap(m.map);
       setRoster(m.roster);
@@ -365,7 +366,7 @@ function onMsg(m) {
     case 's': onSnapshot(m); break;
     case 'roster': setRoster(m.r); break;
     case 'phase':
-      phase = m.phase; phaseEnds = m.endsAt;
+      phase = m.phase; phaseEnds = m.endsAt; if (m.need) { needN = m.need; haveN = m.have; }
       if (m.next != null) nextIdx = m.next;
       if (m.map != null && m.map !== mapIdx) loadMap(m.map);
       if (phase === 'active') { lastResult = null; renderLastResult(); respawnAt = 0; }
@@ -417,7 +418,7 @@ function onMsg(m) {
 }
 function setRoster(list) {
   roster.clear();
-  for (const r of list) roster.set(r[0], { name: r[1], kills: r[2], deaths: r[3], streak: r[4], alive: r[5] });
+  for (const r of list) roster.set(r[0], { name: r[1], kills: r[2], deaths: r[3], streak: r[4], alive: r[5], team: r[6] != null ? r[6] : -1 });
   rosterVersion++;
 }
 function onSnapshot(m) {
@@ -825,6 +826,7 @@ function renderLastResult() {
   const m = lastResult;
   el.innerHTML = '';
   const add = (t) => { const d = document.createElement('div'); d.textContent = t; el.appendChild(d); };
+  if (m.win) add('🏆 ' + m.win);
   add('ROUND OVER — you placed #' + (m.rank || '-') + '  (' + m.kills + 'K / ' + m.deaths + 'D, best streak ' + m.best + ')');
   if (m.bonus) add('Round bonus: +' + m.bonus + ' 🪙');
   m.top.slice(0, 3).forEach((t, i) => add((i + 1) + '. ' + t[0] + ' — ' + t[1] + ' kills'));
@@ -957,10 +959,11 @@ setInterval(() => {
   const t = estNow();
   const btn = $('deployBtn');
   if (!connected) { btn.textContent = 'CONNECTING…'; btn.disabled = true; }
+  else if (phase === 'wait') { btn.textContent = 'WAITING FOR PLAYERS (' + haveN + '/' + needN + ')'; btn.disabled = true; }
   else if (phase !== 'active') { btn.textContent = 'NEXT: ' + MAP_NAMES[nextIdx].toUpperCase() + ' IN ' + Math.ceil(Math.max(0, phaseEnds - t) / 1000) + 's'; btn.disabled = true; }
   else if (t < respawnAt) { btn.textContent = 'RESPAWN IN ' + Math.ceil((respawnAt - t) / 1000) + 's'; btn.disabled = true; }
   else { btn.textContent = 'DEPLOY'; btn.disabled = false; }
-  $('lbTimer').textContent = phase === 'active' ? 'ROUND ENDS IN ' + fmtTime(phaseEnds - t) : 'NEW ROUND IN ' + fmtTime(phaseEnds - t);
+  $('lbTimer').textContent = phase === 'wait' ? 'WAITING FOR ' + (needN - haveN) + ' MORE' : phase === 'active' ? 'ROUND ENDS IN ' + fmtTime(phaseEnds - t) : 'NEW ROUND IN ' + fmtTime(phaseEnds - t);
   $('lbCoins').textContent = '🪙 ' + save.coins;
   refreshBoards();
 }, 200);
@@ -1229,6 +1232,19 @@ for (const [id, k] of [['xhSize', 'size'], ['xhGap', 'gap'], ['xhThick', 'thick'
 for (const [id, k] of [['xhOutline', 'outline'], ['xhDot', 'dot'], ['xhT', 'tstyle']])
   $(id).addEventListener('change', (e) => { save.crosshair[k] = e.target.checked; persist(); applyCrosshair(); });
 $('xhReset').addEventListener('click', () => { save.crosshair = defXh(); persist(); syncXhUi(); applyCrosshair(); });
+function updateModeBar() {
+  for (const [id, mode] of [['modeFfa', 'ffa'], ['mode1', 'd1'], ['mode2', 'd2']]) { const b = $(id); if (b) b.classList.toggle('on', (save.mode || 'ffa') === mode); }
+  const r = $('roomIn'); if (r && document.activeElement !== r) r.value = save.room || '';
+}
+function setMode(mode) {
+  if ((save.mode || 'ffa') === mode) return;
+  save.mode = mode; persist(); updateModeBar();
+  if (ws) { try { ws.close(); } catch {} }   // reconnect straight into the new mode's room
+}
+$('modeFfa').addEventListener('click', () => setMode('ffa'));
+$('mode1').addEventListener('click', () => setMode('d1'));
+$('mode2').addEventListener('click', () => setMode('d2'));
+$('roomIn').addEventListener('change', () => { save.room = $('roomIn').value.trim().toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 8); persist(); updateModeBar(); if (ws) { try { ws.close(); } catch {} } });
 function redeemCode() {
   const c = $('codeIn').value.trim();
   if (!c) return;
