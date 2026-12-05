@@ -625,7 +625,7 @@ wss.on('connection', (ws) => {
           const now = Date.now();
           const el = Math.min(1, Math.max(0.03, (now - (me.lastSt || now)) / 1000));
           const hd = Math.hypot(nx - me.x, nz - me.z);
-          let bad = hd > (me.ely ? 36 : S.MOVE.SPRINT * 1.9) * el + 1.2 || Math.abs(ny - me.y) > 40 * el + 1.5 || S.embedded(nx, ny, nz, boxes);
+          let bad = hd > (me.ely ? 70 : S.MOVE.SPRINT * 1.9) * el + 1.2 || Math.abs(ny - me.y) > (me.ely ? 70 : 40) * el + 1.5 || S.embedded(nx, ny, nz, boxes);
           if (!bad && hd > 0.4) { // sweep the path so nobody can hop through a wall between two updates
             const n = Math.ceil(hd / 0.3);
             for (let i = 1; i < n && !bad; i++) { const f = i / n; if (S.embedded(me.x + (nx - me.x) * f, me.y + (ny - me.y) * f, me.z + (nz - me.z) * f, boxes, 0.2)) bad = true; }

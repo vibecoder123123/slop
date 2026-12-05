@@ -383,13 +383,13 @@ export function hitPlayer(ox, oy, oz, dx, dy, dz, px, py, pz) {
 // ------------------------------------------------------------------ elytra (Minecraft glide physics, scaled to the arena)
 // Velocities are in Minecraft units (blocks per 20 Hz tick). World speed = v * 20 * ELY.SLOW, so every trajectory is
 // the exact Minecraft one, just shrunk to fit the arena.
-export const ELY = { SLOW: 0.45, TICK: 0.05, FW_TICKS: 20, FW_SPEED: 1.1, FW_CD: 0.6, MAXV: 3.4 };
+export const ELY = { SLOW: 0.6, TICK: 0.05, FW_TICKS: 22, FW_SPEED: 1.5, FW_CD: 0, MAXV: 5 }; // exact Minecraft rocket (target 1.5 b/t, ~22 ticks), no cooldown
 // One tick of fall-flying. v = {x,y,z}; (lx,ly,lz) = unit look vector; fw = number of active fireworks pushing this tick.
 export function elytraTick(v, lx, ly, lz, fw = 0) {
   const lookH = Math.hypot(lx, lz);
   const hs = Math.hypot(v.x, v.z);
   const sqrCos = lookH * lookH;                       // cos(pitch)^2 (look is a unit vector)
-  for (let i = 0; i < fw; i++) {                       // firework boost (slowed target speed)
+  for (let i = 0; i < fw; i++) {                       // firework boost (exact Minecraft rocket)
     v.x += lx * 0.1 + (lx * ELY.FW_SPEED - v.x) * 0.5;
     v.y += ly * 0.1 + (ly * ELY.FW_SPEED - v.y) * 0.5;
     v.z += lz * 0.1 + (lz * ELY.FW_SPEED - v.z) * 0.5;
