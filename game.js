@@ -350,6 +350,7 @@ setInterval(() => send({ t: 'ping', c: performance.now() }), 2500);
 function onMsg(m) {
   switch (m.t) {
     case 'welcome':
+      if (m.build) { const sb = sessionStorage.getItem('bk.build'); if (sb && sb !== m.build) { sessionStorage.setItem('bk.build', m.build); location.reload(); return; } sessionStorage.setItem('bk.build', m.build); }
       connected = true; myId = m.id;
       clockOffset = m.st - performance.now();
       phase = m.phase; phaseEnds = m.endsAt;

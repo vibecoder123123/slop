@@ -361,6 +361,7 @@ function explode(g) {
 
 // ------------------------------------------------------------------ secret gear (unlocked with a code): spear, mace, wind charges
 const SECRET_CODE = String(process.env.SECRET_CODE || 'ningle').toLowerCase();
+const BUILD_ID = String(Date.now()); // changes every deploy; clients with an old page reload themselves
 const CHUD_CODE = String(process.env.CHUD_CODE || 'imtuff').toLowerCase(); // secret one-tap CHUD cannon
 const ELY_CODE = String(process.env.ELY_CODE || 'ningley').toLowerCase(); // toggles the elytra (works with any weapon)
 const MELEE = {
@@ -615,7 +616,7 @@ wss.on('connection', (ws) => {
       if (realCount() >= S.MAX_PLAYERS) { ws.send(JSON.stringify({ t: 'full' })); return; }
       me = newPlayer(ws, m.name, m.loadout); me.lastMsg = Date.now();
       syncBots();
-      send(me, { t: 'welcome', id: me.id, st: Date.now(), phase, endsAt: phaseEnds, ...mapInfo(), roster: rosterList() });
+      send(me, { t: 'welcome', build: BUILD_ID, id: me.id, st: Date.now(), phase, endsAt: phaseEnds, ...mapInfo(), roster: rosterList() });
       rosterDirty = true;
       return;
     }
