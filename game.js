@@ -1228,7 +1228,7 @@ $('xhReset').addEventListener('click', () => { save.crosshair = defXh(); persist
 function redeemCode() {
   const c = $('codeIn').value.trim();
   if (!c) return;
-  if (c.toLowerCase() === 'macefree') { save.sens = 0.2; save.sensLock = true; persist(); $('codeMsg').textContent = '🔒 Sensitivity set to 0.2 and locked (enter RRYisachud to unlock)'; $('codeIn').value = ''; sfx.deny(); return; }
+  if (c.toLowerCase() === 'macefree') { save.sens = 0.2; save.sensLock = true; persist(); $('codeMsg').textContent = '🔒 Sensitivity set to 0.2 and locked'; $('codeIn').value = ''; sfx.deny(); return; }
   if (c.toLowerCase() === 'rryisachud') { save.sensLock = false; persist(); $('codeMsg').textContent = '🔓 Sensitivity unlocked (use - and = to change it)'; $('codeIn').value = ''; sfx.buy(); return; }
   pendingCode = c; $('codeMsg').textContent = '…';
   if (ws && ws.readyState === 1) send({ t: 'code', c });
