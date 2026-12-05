@@ -394,7 +394,7 @@ export function elytraTick(v, lx, ly, lz, fw = 0) {
     v.y += ly * 0.1 + (ly * ELY.FW_SPEED - v.y) * 0.5;
     v.z += lz * 0.1 + (lz * ELY.FW_SPEED - v.z) * 0.5;
   }
-  v.y += -0.08 * (-1 + sqrCos * 0.75);                 // gravity, reduced by the wing lift
+  v.y += 0.08 * (-1 + sqrCos * 0.75);                 // gravity, reduced by the wing lift
   if (v.y < 0 && lookH > 0) { const d = v.y * -0.1 * sqrCos; v.x += lx * d / lookH; v.y += d; v.z += lz * d / lookH; }
   if (ly > 0 && lookH > 0) { const d = hs * ly * 0.04; v.x -= lx * d / lookH; v.y += d * 3.2; v.z -= lz * d / lookH; } // pulling up trades speed for height
   if (lookH > 0) { v.x += (lx / lookH * hs - v.x) * 0.1; v.z += (lz / lookH * hs - v.z) * 0.1; }
