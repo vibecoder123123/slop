@@ -559,7 +559,6 @@ function spawnChud(sx, sy, sz, ex, ey, ez) {
   const g = new THREE.Group();
   const geo = new THREE.PlaneGeometry(8, 3), mat = new THREE.MeshBasicMaterial({ map: chudTex, transparent: true, alphaTest: 0.05 });
   g.add(new THREE.Mesh(geo, mat));
-  const back = new THREE.Mesh(geo, mat); back.rotation.y = Math.PI; g.add(back); // readable from behind too
   const dx = ex - sx, dy = ey - sy, dz = ez - sz, d = Math.hypot(dx, dy, dz) || 1;
   g.position.set(sx + dx / d * 4, sy + dy / d * 4, sz + dz / d * 4);
   g.lookAt(ex, ey, ez); scene.add(g);
@@ -569,6 +568,7 @@ function updateChud(dt) {
   for (let i = chudSigns.length - 1; i >= 0; i--) {
     const c = chudSigns[i]; c.life -= dt;
     c.g.position.x += c.v[0] * dt; c.g.position.y += c.v[1] * dt; c.g.position.z += c.v[2] * dt;
+    c.g.lookAt(camera.position); // always faces whoever is looking, so everyone reads it the right way round
     if (c.life <= 0) { scene.remove(c.g); chudSigns.splice(i, 1); }
   }
 }
