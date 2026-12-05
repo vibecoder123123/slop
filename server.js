@@ -596,8 +596,11 @@ process.on('unhandledRejection', (e) => console.error('unhandled', e));
 
 // ------------------------------------------------------------------ websocket
 const wss = new WebSocketServer({ server, maxPayload: 8192, perMessageDeflate: false });
-wss.on('connection', (ws) => {
+// ban list: env BANNED = comma-separated names and/or IPs (case-insensitive). Joins are logged with name + IP so you can see who to ban.
+const BANNED = String(process.env.BANNED || '').toLowerCase().split(',').map((x) => x.trim()).filter(Boolean);
+wss.on('connection', (ws, req) => {
   let me = null;
+  const ip = String((req && req.headers && req.headers['x-forwarded-for'] || (req && req.socket && req.socket.remoteAddress) || '')).split(',')[0].trim().toLowerCase();
   ws.isAlive = true;
   ws.on('pong', () => { ws.isAlive = true; ws.missed = 0; });
   ws.on('message', (raw) => { try {
@@ -613,6 +616,8 @@ wss.on('connection', (ws) => {
     }
     if (m.t === 'join') {
       if (me) return;
+      { const nm = String(m.name || '').trim().toLowerCase(); console.log('JOIN', JSON.stringify(m.name), ip);
+        if (BANNED.includes(ip) || (nm && BANNED.includes(nm))) { ws.send(JSON.stringify({ t: 'full' })); ws.close(); return; } }
       if (realCount() >= S.MAX_PLAYERS) { ws.send(JSON.stringify({ t: 'full' })); return; }
       me = newPlayer(ws, m.name, m.loadout); me.lastMsg = Date.now();
       syncBots();
