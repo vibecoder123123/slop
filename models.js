@@ -157,7 +157,16 @@ export function makePlayerModel(shirt, pants) {
   const shieldMesh = new THREE.Mesh(new THREE.SphereGeometry(1.05, 12, 10), new THREE.MeshBasicMaterial({ color: 0x4aa8ff, transparent: true, opacity: 0.22 }));
   shieldMesh.position.y = 0.9; shieldMesh.visible = false; group.add(shieldMesh);
 
-  const api = { group, legL, legR, armL, armR, headPivot, hand, outline, bubble, shieldMesh, gun: null, gunId: '', colors: [shirt, pants, 0xf5cd30] };
+  // elytra wings (only shown while the player is gliding)
+  const wings = new THREE.Group(); wings.visible = false; wings.position.set(0, 1.35, 0.2);
+  const wingMat = lambert(0x9a9aa8);
+  for (const sd of [-1, 1]) {
+    const w = new THREE.Group(); w.position.set(sd * 0.12, 0, 0); w.rotation.z = sd * -0.5; w.rotation.x = 0.35;
+    w.add(box(0.9, 0.05, 0.75, wingMat, sd * 0.45, -0.05, 0.3));
+    wings.add(w);
+  }
+  group.add(wings);
+  const api = { group, legL, legR, armL, armR, headPivot, hand, outline, bubble, shieldMesh, wings, gun: null, gunId: '', colors: [shirt, pants, 0xf5cd30] };
   api.setGun = (id, def) => {
     if (api.gunId === id) return;
     api.gunId = id;

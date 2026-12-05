@@ -1,6 +1,6 @@
 // game.js — Block Kills client
 import * as THREE from '/three/three.module.min.js';
-import { WEAPONS, ITEMS, TIERS, tierFor, P, MOVE, ARENA, MAX_HP, PRIMARIES, SECONDARIES, getMap, getLighting, MAP_NAMES, moveAndCollide, rayWorld, sanitizeLoadout } from '/shared.js';
+import { WEAPONS, ITEMS, TIERS, tierFor, P, MOVE, ARENA, MAX_HP, PRIMARIES, SECONDARIES, getMap, getLighting, MAP_NAMES, moveAndCollide, rayWorld, sanitizeLoadout, ELY, elytraTick } from '/shared.js';
 import { initAudio, sfx, toggleMute } from '/audio.js';
 import { makePlayerModel, makeGunModel, makeTag, updateTag, lambert } from '/models.js';
 
@@ -211,6 +211,8 @@ function updateRemotes(dt) {
     e.model.outline.visible = radar;
     e.model.bubble.visible = !!(e.fl & 4);
     e.model.shieldMesh.visible = !!(e.fl & 1);
+    e.model.wings.visible = !!(e.fl & 8);
+    if (e.fl & 16) { e.fwT = (e.fwT || 0) - dt; if (e.fwT <= 0) { e.fwT = 0.05; spawnBurst(s.x, s.y + 1.1, s.z, [0xffd23f, 0xff7a3d, 0xdddddd], 2, 2.5, 0.14); } }
     const info = roster.get(e.id);
     updateTag(e.tag, info ? info.name : '...', e.hp + e.sh * 0.0, e.streak);
     const dist = Math.hypot(s.x - me.x, s.z - me.z);
@@ -322,6 +324,7 @@ function connect() {
     reconnectDelay = 1000;
     send({ t: 'join', name: save.name, loadout: activeLoadout });
     if (save.code && save.secretOn) send({ t: 'code', c: save.code, set: true });
+    if (save.elyCode && save.elyOn) send({ t: 'code', c: save.elyCode, set: true });
   };
   ws.onmessage = (ev) => { let m; try { m = JSON.parse(ev.data); } catch { return; } onMsg(m); };
   const hostName = wsUrl().replace(/^wss?:\/\//, '').split('/')[0];
@@ -373,12 +376,21 @@ function onMsg(m) {
     case 'tier': showBanner(m.at + ' KILL STREAK', m.name.toUpperCase() + ' unlocked'); sfx.tier(); break;
     case 'fx': onFx(m); break;
     case 'boom': onBoom(m); break;
-    case 'unlocked': setSecret(!!m.on); if (pendingCode) {
+    case 'unlocked':
+      if (m.ely) {
+        setEly(!!m.on);
+        if (pendingCode) {
+          if (m.on) save.elyCode = pendingCode; persist(); pendingCode = '';
+          notice(m.on ? '🪽 Elytra ON: Space in the air to glide · F firework' : '🪽 Elytra OFF', m.on ? '#7CFC9A' : '#ffd23f');
+          $('codeMsg').textContent = m.on ? '✅ ELYTRA ON: Space (in air) glide · F fireworks · works with any weapon (enter code again to switch off)' : '🪽 Elytra OFF (enter code again to switch on)';
+        } break;
+      }
+      setSecret(!!m.on); if (pendingCode) {
         save.code = m.on ? pendingCode : save.code; persist(); pendingCode = '';
         notice(m.on ? '🔓 Secret mode ON: Spear [V] · Mace [X] · Wind Charges [C]' : '🔫 Secret mode OFF: gun back', m.on ? '#7CFC9A' : '#ffd23f');
         $('codeMsg').textContent = m.on ? '✅ ON: V spear · X mace · C wind (enter code again to switch off)' : '🔫 OFF (enter code again to switch on)';
       } break;
-    case 'badcode': if (pendingCode) { pendingCode = ''; $('codeMsg').textContent = '❌ Wrong code'; sfx.deny(); } else { save.code = ''; save.secretOn = false; persist(); } break;
+    case 'badcode': if (pendingCode) { pendingCode = ''; $('codeMsg').textContent = '❌ Wrong code'; sfx.deny(); } else { save.code = ''; save.secretOn = false; save.elyCode = ''; save.elyOn = false; persist(); } break;
     case 'kb': me.vx += m.vx; me.vz += m.vz; me.vy = m.vy; me.onGround = false; kbT = 0.7; break;
     case 'wburst': onWindBurst(m); break;
     case 'swing': if (m.id !== myId && m.sm) sfx.boom(); break;
@@ -420,7 +432,7 @@ function onSnapshot(m) {
   for (const [id, gm] of grenadeMeshes) if (!gseen.has(id)) { scene.remove(gm); grenadeMeshes.delete(id); }
 }
 function onSpawn(m) {
-  me.x = m.x; me.y = m.y; me.z = m.z; me.vx = me.vy = me.vz = 0; me.onGround = true;
+  endGlide(); me.x = m.x; me.y = m.y; me.z = m.z; me.vx = me.vy = me.vz = 0; me.onGround = true;
   me.yaw = m.yaw; me.pitch = 0; recoilP = recoilY = 0;
   me.alive = true; me.hp = MAX_HP; me.shield = 0; me.streak = 0; me.fl = 0;
   protUntil = performance.now() + m.prot;
@@ -521,6 +533,43 @@ function onFx(m) {
   }
   const dist = Math.hypot(m.o[0] - me.x, m.o[2] - me.z);
   if (w && dist < 90) sfx.shot(w.kind, clamp(1 - dist / 90, 0.05, 0.7));
+}
+
+// ------------------------------------------------------------------ elytra (code "ningley"): Space in the air = glide, F = infinite fireworks
+let elyOn = false, gliding = false, glideAcc = 0, glideGrace = 0, fwCd = 0, fwTrailT = 0;
+const ev = { x: 0, y: 0, z: 0 }, fws = []; // ev = velocity in Minecraft units (blocks/tick); fws = remaining ticks of each active firework
+function setEly(on) {
+  elyOn = on; save.elyOn = on; persist();
+  $('elyHud').classList.toggle('hidden', !on);
+  if (!on) endGlide();
+}
+function endGlide() { gliding = false; fws.length = 0; glideAcc = 0; }
+function startGlide() {
+  if (gliding) return;
+  gliding = true; glideAcc = 0; glideGrace = 0.2; me.onGround = false;
+}
+function elyReady() { return elyOn && me.alive && locked && phase === 'active'; }
+function tryGlide() { if (elyReady() && !gliding && !me.onGround && dashT <= 0) startGlide(); }
+function useFirework() {
+  if (!elyReady() || fwCd > 0) return;
+  fwCd = ELY.FW_CD;
+  if (!gliding) { if (me.onGround) { me.vy = MOVE.JUMP; me.onGround = false; } startGlide(); }
+  fws.push(ELY.FW_TICKS);
+  sfx.firework(); spawnBurst(me.x, me.y + 1, me.z, [0xffd23f, 0xff7a3d, 0xffffff], 10, 5, 0.18);
+}
+// advance the glide: fixed 20 Hz Minecraft ticks, then hand the world velocity to the normal collision code
+function glidePhys(dt) {
+  const K = 20 * ELY.SLOW;
+  ev.x = me.vx / K; ev.y = me.vy / K; ev.z = me.vz / K; // re-read so wall hits / knockback feed back in
+  glideAcc += dt;
+  while (glideAcc >= ELY.TICK) {
+    glideAcc -= ELY.TICK;
+    viewBasis();
+    let n = 0; for (let i = fws.length - 1; i >= 0; i--) { n++; if (--fws[i] <= 0) fws.splice(i, 1); }
+    elytraTick(ev, _f.x, _f.y, _f.z, n);
+    if (n) spawnBurst(me.x - _f.x * 0.6, me.y + 1.2 - _f.y * 0.6, me.z - _f.z * 0.6, [0xffd23f, 0xff7a3d, 0xdddddd], 2, 2.5, 0.14);
+  }
+  me.vx = ev.x * K; me.vy = ev.y * K; me.vz = ev.z * K;
 }
 
 // ------------------------------------------------------------------ secret gear (code "ningle"): spear [V], mace [X], wind charge [C]
@@ -921,6 +970,8 @@ document.addEventListener('keydown', (e) => {
   else if (e.code === 'KeyV' && !e.repeat) doMelee('spear');
   else if (e.code === 'KeyX' && !e.repeat) doMelee('mace');
   else if (e.code === 'KeyC' && !e.repeat) doWind();
+  else if (e.code === 'KeyF' && !e.repeat) useFirework();
+  else if (e.code === 'Space' && !e.repeat) tryGlide();
   else if (e.code === 'KeyE') useItem(1);
   else if (e.code === 'Minus') { save.sens = Math.max(0.2, save.sens - 0.1); persist(); notice('Sensitivity ' + save.sens.toFixed(1)); }
   else if (e.code === 'Equal') { save.sens = Math.min(3, save.sens + 0.1); persist(); notice('Sensitivity ' + save.sens.toFixed(1)); }
@@ -1007,6 +1058,8 @@ function updateMe(dt) {
   const l = Math.hypot(wx, wz); if (l > 1) { wx /= l; wz /= l; }
   const hasIn = (fw !== 0 || st !== 0);
   const ctl = me.onGround ? (hasIn ? 26 : 48) : 2.5; // snappy start/stop on the ground, floaty in the air
+  if (dashT > 0) gliding = false;
+  fwCd -= dt; glideGrace -= dt;
   if (dashT > 0) { // spear lunge overrides movement for its duration
     dashT -= dt; dashPing -= dt; me.vx = dashDir[0] * 17; me.vz = dashDir[1] * 17;
     if (dashPing <= 0) { dashPing = 0.08; viewBasis(); send({ t: 'melee', k: 'spear', cont: 1, d: [r3(_f.x), r3(_f.y), r3(_f.z)] }); }
@@ -1014,14 +1067,19 @@ function updateMe(dt) {
   kbT = Math.max(0, kbT - dt);
   if (dashT > 0) { /* velocity already set */ }
   else if (kbT > 0) { if (hasIn) { me.vx += wx * 6 * dt; me.vz += wz * 6 * dt; } } // knocked back: keep the momentum
-  else {
+  else if (!gliding) {
     if (me.onGround && !hasIn) { me.vx = 0; me.vz = 0; } // instant stop, no ice sliding
     me.vx += (wx * speed - me.vx) * Math.min(1, ctl * dt);
     me.vz += (wz * speed - me.vz) * Math.min(1, ctl * dt);
   }
-  if (me.onGround) { me.vy = Math.max(me.vy, -1); if (keys.Space && locked) { me.vy = MOVE.JUMP; me.onGround = false; } }
-  me.vy -= MOVE.GRAV * dt;
+  if (gliding) glidePhys(dt);
+  else {
+    if (me.onGround) { me.vy = Math.max(me.vy, -1); if (keys.Space && locked) { me.vy = MOVE.JUMP; me.onGround = false; } }
+    me.vy -= MOVE.GRAV * dt;
+  }
   moveAndCollide(me, dt, MAP.boxes);
+  if (gliding && me.onGround && glideGrace <= 0) endGlide(); // touching down ends the glide
+  if (me.y > 36) { me.y = 36; if (me.vy > 0) me.vy = 0; }
   me.x = clamp(me.x, -ARENA + 0.4, ARENA - 0.4); me.z = clamp(me.z, -ARENA + 0.4, ARENA - 0.4);
   if (me.y < -3) { me.y = 0; me.vy = 0; }
   const hs = Math.hypot(me.vx, me.vz);
@@ -1044,7 +1102,7 @@ function updateMe(dt) {
   const sx = shake > 0 ? (Math.random() - 0.5) * shake * 0.3 : 0;
   camera.position.set(me.x + sx, me.y + P.EYE + bob + sx, me.z);
   camera.rotation.set(viewPitch() + sx * 0.5, viewYaw(), 0);
-  const baseFov = 80 + (sprinting ? 5 : 0) + (me.fl & 2 ? 6 : 0);
+  const baseFov = 80 + (sprinting ? 5 : 0) + (me.fl & 2 ? 6 : 0) + (gliding ? Math.min(14, Math.hypot(me.vx, me.vy, me.vz) * 0.9) : 0);
   const fov = baseFov / (1 + (w.zoom - 1) * adsT);
   if (Math.abs(camera.fov - fov) > 0.05) { camera.fov = fov; camera.updateProjectionMatrix(); }
   // viewmodel
@@ -1075,7 +1133,7 @@ let lastSend = 0;
 function sendState(t) {
   if (!me.alive || t - lastSend < 33) return;
   lastSend = t;
-  send({ t: 'st', x: r3(me.x), y: r3(me.y), z: r3(me.z), yaw: r3(viewYaw()), pitch: r3(viewPitch()), w: slot });
+  send({ t: 'st', x: r3(me.x), y: r3(me.y), z: r3(me.z), yaw: r3(viewYaw()), pitch: r3(viewPitch()), w: slot, g: gliding ? 1 : 0, b: gliding && fws.length ? 1 : 0 });
 }
 let last = performance.now(), fpsN = 0, fpsT = 0;
 function frame() {
@@ -1083,8 +1141,8 @@ function frame() {
   const t = performance.now();
   const dt = Math.min(0.05, (t - last) / 1000); last = t; time += dt;
   fpsN++; fpsT += dt; if (fpsT >= 1) { fps = fpsN; fpsN = 0; fpsT = 0; }
-  if (me.alive) updateMe(dt); else updateLobbyCam(dt);
-  updateMelee(dt); updateSecretHud();
+  if (me.alive) updateMe(dt); else { updateLobbyCam(dt); gliding = false; }
+  updateMelee(dt); updateSecretHud(); if (elyOn) { $('elyHud').classList.toggle('gl', gliding); $('eS').textContent = gliding ? '🪽 GLIDING' : '🪽 SPACE (air) GLIDE'; $('eF').textContent = 'F FIREWORK' + (fwCd > 0 ? ' ' + fwCd.toFixed(1) + 's' : ''); }
   updateRemotes(dt);
   updateFX(dt);
   if (me.alive) updateHUD();

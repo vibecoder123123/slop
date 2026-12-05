@@ -379,3 +379,26 @@ export function hitPlayer(ox, oy, oz, dx, dy, dz, px, py, pz) {
   if (th >= 0 && (tb < 0 || th <= tb)) return { t: th, head: true };
   return { t: tb, head: false };
 }
+
+// ------------------------------------------------------------------ elytra (Minecraft glide physics, scaled to the arena)
+// Velocities are in Minecraft units (blocks per 20 Hz tick). World speed = v * 20 * ELY.SLOW, so every trajectory is
+// the exact Minecraft one, just shrunk to fit the arena.
+export const ELY = { SLOW: 0.45, TICK: 0.05, FW_TICKS: 20, FW_SPEED: 1.1, FW_CD: 0.6, MAXV: 3.4 };
+// One tick of fall-flying. v = {x,y,z}; (lx,ly,lz) = unit look vector; fw = number of active fireworks pushing this tick.
+export function elytraTick(v, lx, ly, lz, fw = 0) {
+  const lookH = Math.hypot(lx, lz);
+  const hs = Math.hypot(v.x, v.z);
+  const sqrCos = lookH * lookH;                       // cos(pitch)^2 (look is a unit vector)
+  for (let i = 0; i < fw; i++) {                       // firework boost (slowed target speed)
+    v.x += lx * 0.1 + (lx * ELY.FW_SPEED - v.x) * 0.5;
+    v.y += ly * 0.1 + (ly * ELY.FW_SPEED - v.y) * 0.5;
+    v.z += lz * 0.1 + (lz * ELY.FW_SPEED - v.z) * 0.5;
+  }
+  v.y += -0.08 * (-1 + sqrCos * 0.75);                 // gravity, reduced by the wing lift
+  if (v.y < 0 && lookH > 0) { const d = v.y * -0.1 * sqrCos; v.x += lx * d / lookH; v.y += d; v.z += lz * d / lookH; }
+  if (ly > 0 && lookH > 0) { const d = hs * ly * 0.04; v.x -= lx * d / lookH; v.y += d * 3.2; v.z -= lz * d / lookH; } // pulling up trades speed for height
+  if (lookH > 0) { v.x += (lx / lookH * hs - v.x) * 0.1; v.z += (lz / lookH * hs - v.z) * 0.1; }
+  v.x *= 0.99; v.y *= 0.98; v.z *= 0.99;
+  const sp = Math.hypot(v.x, v.y, v.z);
+  if (sp > ELY.MAXV) { const k = ELY.MAXV / sp; v.x *= k; v.y *= k; v.z *= k; }
+}

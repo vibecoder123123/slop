@@ -356,6 +356,7 @@ function explode(g) {
 
 // ------------------------------------------------------------------ secret gear (unlocked with a code): spear, mace, wind charges
 const SECRET_CODE = String(process.env.SECRET_CODE || 'ningle').toLowerCase();
+const ELY_CODE = String(process.env.ELY_CODE || 'ningley').toLowerCase(); // toggles the elytra (works with any weapon)
 const MELEE = {
   spear: { reach: 4.2, cd: 650 },
   mace: { reach: 6, cd: 700 },
@@ -572,6 +573,8 @@ function tick() {
     if (p.shield > 0) fl |= 1;
     if (t < p.adrenUntil) fl |= 2;
     if (t < p.protUntil) fl |= 4;
+    if (p.glide) fl |= 8;
+    if (p.boost) fl |= 16;
     ps.push([p.id, r2(p.x), r2(p.y), r2(p.z), r2(p.yaw), r2(p.pitch), Math.ceil(p.hp), Math.ceil(p.shield), p.streak, p.loadout[p.cw === 's' ? 's' : 'p'], fl]);
   }
   const gs = grenades.map((g) => [g.id, r2(g.x), r2(g.y), r2(g.z), g.wind ? 1 : 0]);
@@ -622,7 +625,7 @@ wss.on('connection', (ws) => {
           const now = Date.now();
           const el = Math.min(1, Math.max(0.03, (now - (me.lastSt || now)) / 1000));
           const hd = Math.hypot(nx - me.x, nz - me.z);
-          let bad = hd > S.MOVE.SPRINT * 1.9 * el + 1.2 || Math.abs(ny - me.y) > 40 * el + 1.5 || S.embedded(nx, ny, nz, boxes);
+          let bad = hd > (me.ely ? 36 : S.MOVE.SPRINT * 1.9) * el + 1.2 || Math.abs(ny - me.y) > 40 * el + 1.5 || S.embedded(nx, ny, nz, boxes);
           if (!bad && hd > 0.4) { // sweep the path so nobody can hop through a wall between two updates
             const n = Math.ceil(hd / 0.3);
             for (let i = 1; i < n && !bad; i++) { const f = i / n; if (S.embedded(me.x + (nx - me.x) * f, me.y + (ny - me.y) * f, me.z + (nz - me.z) * f, boxes, 0.2)) bad = true; }
@@ -637,6 +640,7 @@ wss.on('connection', (ws) => {
           else if (ny > me.peakY) me.peakY = ny;
           me.fall = Math.max(0, me.peakY - ny);
           me.x = nx; me.y = ny; me.z = nz;
+          me.glide = me.ely && m.g ? 1 : 0; me.boost = me.glide && m.b ? 1 : 0;
           me.yaw = Number(m.yaw) || 0; me.pitch = clamp(Number(m.pitch) || 0, -1.6, 1.6);
           me.cw = m.w === 's' ? 's' : 'p'; }
         break;
@@ -644,7 +648,7 @@ wss.on('connection', (ws) => {
       case 'item': handleItem(me, m); break;
       case 'melee': handleMelee(me, m); break;
       case 'wind': handleWind(me, m); break;
-      case 'code': if (String(m.c || '').trim().toLowerCase() === SECRET_CODE) { me.secret = typeof m.set === 'boolean' ? m.set : !me.secret; send(me, { t: 'unlocked', on: me.secret ? 1 : 0 }); } else send(me, { t: 'badcode' }); break; // entering the code toggles secret mode on/off
+      case 'code': if (String(m.c || '').trim().toLowerCase() === ELY_CODE) { me.ely = typeof m.set === 'boolean' ? m.set : !me.ely; if (!me.ely) me.glide = me.boost = 0; send(me, { t: 'unlocked', on: me.ely ? 1 : 0, ely: 1 }); } else if (String(m.c || '').trim().toLowerCase() === SECRET_CODE) { me.secret = typeof m.set === 'boolean' ? m.set : !me.secret; send(me, { t: 'unlocked', on: me.secret ? 1 : 0 }); } else send(me, { t: 'badcode' }); break; // entering the code toggles secret mode on/off
       case 'ping': send(me, { t: 'pong', c: m.c }); break;
     }
   } catch (e) { console.error('msg error', e); } });

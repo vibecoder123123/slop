@@ -78,6 +78,9 @@ button{font-family:inherit;cursor:pointer}
 .item .cdt{position:absolute;inset:0;line-height:64px;font-size:20px;text-shadow:0 2px 0 #000}
 .item.empty{opacity:.3}
 #secretHud{position:absolute;right:18px;bottom:130px;display:flex;flex-direction:column;gap:4px;font-size:14px;text-align:right;letter-spacing:1px}
+#elyHud{position:absolute;right:18px;bottom:210px;display:flex;flex-direction:column;gap:4px;font-size:14px;text-align:right;letter-spacing:1px}
+#elyHud span{background:rgba(0,0,0,.45);padding:3px 10px;border-radius:6px;border-right:3px solid #b9a6ff}
+#elyHud.gl #eS{border-right-color:#7CFC9A;color:#7CFC9A}
 #secretHud span{background:rgba(0,0,0,.45);padding:3px 10px;border-radius:6px;border-right:3px solid #58c7ff}
 #secretHud span[data-cd]:not([data-cd='']):after{content:' ' attr(data-cd) 's';color:#ffd23f}
 #coinsHud{position:absolute;left:18px;bottom:78px;font-size:18px}
@@ -176,6 +179,7 @@ td.n,th.n{text-align:right}
     <div id="shieldbar"><i></i></div>
     <div id="hpbar"><i></i><b id="hpText" class="t">100</b></div>
   </div>
+  <div id="elyHud" class="t hidden"><span id="eS">🪽 SPACE (air) GLIDE</span><span id="eF">F FIREWORK</span></div>
   <div id="secretHud" class="t hidden"><span id="sV">V SPEAR</span><span id="sX">X MACE</span><span id="sC">C WIND</span></div>
   <div id="coinsHud" class="t">🪙 <b id="hCoins">0</b></div>
   <div id="ammo" class="t"><span id="wName"></span><b id="ammoText">30</b><small id="ammoRes"></small></div>

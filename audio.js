@@ -49,6 +49,7 @@ const SHOT = {
   lmg:     [0.09, 1500, 0.55, 90],
 };
 export const sfx = {
+  firework() { noise(0.55, 1800, 0.5, 'bandpass', 1.2, 5200); tone(300, 0.35, 0.12, 'sawtooth', 900); },
   shot(kind, v = 1) {
     const s = SHOT[kind] || SHOT.rifle;
     noise(s[0], s[1], s[2] * v, 'lowpass', 0.7, s[1] * 0.3);
