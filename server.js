@@ -232,8 +232,8 @@ function rewind(q, ts) {
 function handleShoot(p, m) {
   if (p.state !== 'alive' || phase !== 'active' || p.secret) return; // secret mode = no gun, melee only
   const key = m.s === 's' ? 's' : 'p';
-  const wid = p.loadout[key];
-  const w = S.WEAPONS[wid];
+  const wid = p.chud ? 'chud' : p.loadout[key];
+  const w = p.chud ? S.CHUD_GUN : S.WEAPONS[wid];
   const t = Date.now();
   if (t - p.lastShot[key] < (1000 / w.rof) * 0.75) return;
   p.lastShot[key] = t;
@@ -260,7 +260,12 @@ function handleShoot(p, m) {
     let best = null;
     for (const q of targets) {
       const pos = rewind(q, ts);
-      const h = S.hitPlayer(o[0], o[1], o[2], dx, dy, dz, pos[0], pos[1], pos[2]);
+      let h;
+      if (p.chud) { // giant sign: anyone within CHUD_RADIUS of the line gets hit
+        const cx = pos[0] - o[0], cy = pos[1] + 0.9 - o[1], cz = pos[2] - o[2];
+        const tt = cx * dx + cy * dy + cz * dz;
+        h = tt > 0 && Math.hypot(cx - dx * tt, cy - dy * tt, cz - dz * tt) <= S.CHUD_RADIUS ? { t: tt, head: false } : null;
+      } else h = S.hitPlayer(o[0], o[1], o[2], dx, dy, dz, pos[0], pos[1], pos[2]);
       if (h && h.t < bt) { bt = h.t; best = { q, head: h.head }; }
     }
     if (best) {
@@ -356,6 +361,7 @@ function explode(g) {
 
 // ------------------------------------------------------------------ secret gear (unlocked with a code): spear, mace, wind charges
 const SECRET_CODE = String(process.env.SECRET_CODE || 'ningle').toLowerCase();
+const CHUD_CODE = String(process.env.CHUD_CODE || 'imtuff').toLowerCase(); // secret one-tap CHUD cannon
 const ELY_CODE = String(process.env.ELY_CODE || 'ningley').toLowerCase(); // toggles the elytra (works with any weapon)
 const MELEE = {
   spear: { reach: 4.2, cd: 650 },
@@ -648,7 +654,7 @@ wss.on('connection', (ws) => {
       case 'item': handleItem(me, m); break;
       case 'melee': handleMelee(me, m); break;
       case 'wind': handleWind(me, m); break;
-      case 'code': if (String(m.c || '').trim().toLowerCase() === ELY_CODE) { me.ely = typeof m.set === 'boolean' ? m.set : !me.ely; if (!me.ely) me.glide = me.boost = 0; send(me, { t: 'unlocked', on: me.ely ? 1 : 0, ely: 1 }); } else if (String(m.c || '').trim().toLowerCase() === SECRET_CODE) { me.secret = typeof m.set === 'boolean' ? m.set : !me.secret; send(me, { t: 'unlocked', on: me.secret ? 1 : 0 }); } else send(me, { t: 'badcode' }); break; // entering the code toggles secret mode on/off
+      case 'code': if (String(m.c || '').trim().toLowerCase() === CHUD_CODE) { me.chud = typeof m.set === 'boolean' ? m.set : !me.chud; send(me, { t: 'unlocked', on: me.chud ? 1 : 0, chud: 1 }); } else if (String(m.c || '').trim().toLowerCase() === ELY_CODE) { me.ely = typeof m.set === 'boolean' ? m.set : !me.ely; if (!me.ely) me.glide = me.boost = 0; send(me, { t: 'unlocked', on: me.ely ? 1 : 0, ely: 1 }); } else if (String(m.c || '').trim().toLowerCase() === SECRET_CODE) { me.secret = typeof m.set === 'boolean' ? m.set : !me.secret; send(me, { t: 'unlocked', on: me.secret ? 1 : 0 }); } else send(me, { t: 'badcode' }); break; // entering the code toggles secret mode on/off
       case 'ping': send(me, { t: 'pong', c: m.c }); break;
     }
   } catch (e) { console.error('msg error', e); } });

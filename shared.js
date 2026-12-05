@@ -29,6 +29,10 @@ export const WEAPONS = {
   gold:        { name: 'Golden AR',     slot: 'p', cost: 4000, dmg: 28, head: 2,   rof: 12,   auto: true,  mag: 40,  reload: 1.6, spread: 1.0, ads: 0.3,  pellets: 1, fs: 45,  fe: 110, fmin: 0.7,  zoom: 1.5,  recoil: 1.0, speed: 1.02, color: 0xe6b800, len: 0.85, kind: 'rifle',   desc: 'The best gun in the game.' },
 };
 
+// secret gun (code "imtuff"): not in the shop lists. One tap, huge hit radius, fires a giant CHUD sign.
+export const CHUD_GUN = { name: 'CHUD Cannon', slot: 'x', cost: 0, dmg: 500, head: 1, rof: 1.6, auto: false, mag: 9999, reload: 0.1, spread: 0, ads: 1, pellets: 1, fs: 999, fe: 999, fmin: 1, zoom: 1.15, recoil: 3, speed: 1, color: 0xb81c1c, len: 0.9, kind: 'rifle', desc: '' };
+export const CHUD_RADIUS = 2.2;
+
 // ---------------------------------------------------------------- items (side items with cooldowns)
 export const ITEMS = {
   medkit:     { name: 'Medkit',     cost: 0,   cd: 18, heal: 45,            icon: '✚', color: '#4cd964', desc: 'Instantly heal 45 HP.' },

@@ -1,6 +1,6 @@
 // game.js — Block Kills client
 import * as THREE from '/three/three.module.min.js';
-import { WEAPONS, ITEMS, TIERS, tierFor, P, MOVE, ARENA, MAX_HP, PRIMARIES, SECONDARIES, getMap, getLighting, MAP_NAMES, moveAndCollide, rayWorld, sanitizeLoadout, ELY, elytraTick } from '/shared.js';
+import { WEAPONS, ITEMS, TIERS, tierFor, P, MOVE, ARENA, MAX_HP, PRIMARIES, SECONDARIES, getMap, getLighting, MAP_NAMES, moveAndCollide, rayWorld, sanitizeLoadout, ELY, elytraTick, CHUD_GUN } from '/shared.js';
 import { initAudio, sfx, toggleMute } from '/audio.js';
 import { makePlayerModel, makeGunModel, makeTag, updateTag, lambert } from '/models.js';
 
@@ -145,7 +145,8 @@ let locked = false;
 const keys = {};
 let ping = 0, fps = 0, shake = 0, time = 0, stepT = 0, protUntil = 0;
 
-const W = () => WEAPONS[activeLoadout[slot]];
+let chudOn = false;
+const W = () => chudOn ? CHUD_GUN : WEAPONS[activeLoadout[slot]];
 
 // ------------------------------------------------------------------ remote players
 const remotes = new Map();
@@ -289,7 +290,7 @@ function setViewGun(id) {
   if (vmGunId === id) return;
   vmGunId = id;
   if (vmGun) vm.remove(vmGun);
-  vmGun = makeGunModel(WEAPONS[id], true, id);
+  vmGun = makeGunModel(id === 'chud' ? CHUD_GUN : WEAPONS[id], true, id);
   vm.add(vmGun);
   flash = new THREE.Mesh(BOXGEO, new THREE.MeshBasicMaterial({ color: 0xffd24a, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending }));
   flash.scale.set(0.12, 0.12, 0.04);
@@ -324,6 +325,7 @@ function connect() {
     reconnectDelay = 1000;
     send({ t: 'join', name: save.name, loadout: activeLoadout });
     if (save.code && save.secretOn) send({ t: 'code', c: save.code, set: true });
+    if (save.chudCode && save.chudOn) send({ t: 'code', c: save.chudCode, set: true });
     if (save.elyCode && save.elyOn) send({ t: 'code', c: save.elyCode, set: true });
   };
   ws.onmessage = (ev) => { let m; try { m = JSON.parse(ev.data); } catch { return; } onMsg(m); };
@@ -377,6 +379,14 @@ function onMsg(m) {
     case 'fx': onFx(m); break;
     case 'boom': onBoom(m); break;
     case 'unlocked':
+      if (m.chud) {
+        setChud(!!m.on);
+        if (pendingCode) {
+          if (m.on) save.chudCode = pendingCode; persist(); pendingCode = '';
+          notice(m.on ? '💬 CHUD CANNON ON: one tap, huge hitbox' : '💬 CHUD cannon OFF', m.on ? '#7CFC9A' : '#ffd23f');
+          $('codeMsg').textContent = m.on ? '✅ CHUD CANNON ON (enter code again to switch off)' : '💬 CHUD cannon OFF (enter code again to switch on)';
+        } break;
+      }
       if (m.ely) {
         setEly(!!m.on);
         if (pendingCode) {
@@ -390,7 +400,7 @@ function onMsg(m) {
         notice(m.on ? '🔓 Secret mode ON: Spear [V] · Mace [X] · Wind Charges [C]' : '🔫 Secret mode OFF: gun back', m.on ? '#7CFC9A' : '#ffd23f');
         $('codeMsg').textContent = m.on ? '✅ ON: V spear · X mace · C wind (enter code again to switch off)' : '🔫 OFF (enter code again to switch on)';
       } break;
-    case 'badcode': if (pendingCode) { pendingCode = ''; $('codeMsg').textContent = '❌ Wrong code'; sfx.deny(); } else { save.code = ''; save.secretOn = false; save.elyCode = ''; save.elyOn = false; persist(); } break;
+    case 'badcode': if (pendingCode) { pendingCode = ''; $('codeMsg').textContent = '❌ Wrong code'; sfx.deny(); } else { save.code = ''; save.secretOn = false; save.elyCode = ''; save.elyOn = false; save.chudCode = ''; save.chudOn = false; persist(); } break;
     case 'kb': me.vx += m.vx; me.vz += m.vz; me.vy = m.vy; me.onGround = false; kbT = 0.7; break;
     case 'wburst': onWindBurst(m); break;
     case 'swing': if (m.id !== myId && m.sm) sfx.boom(); break;
@@ -523,16 +533,44 @@ function onReward(m) {
 function onFx(m) {
   const e = remotes.get(m.id);
   let sx = m.o[0], sy = m.o[1], sz = m.o[2];
-  const w = WEAPONS[m.w];
+  const w = m.w === 'chud' ? CHUD_GUN : WEAPONS[m.w];
   const first = m.e[0];
   if (first) { const dx = first[0] - sx, dy = first[1] - sy, dz = first[2] - sz, l = Math.hypot(dx, dy, dz) || 1; sx += dx / l * 0.7; sy += dy / l * 0.7 - 0.25; sz += dz / l * 0.7; }
   for (const p of m.e) {
-    spawnTracer(sx, sy, sz, p[0], p[1], p[2]);
+    if (m.w === 'chud') spawnChud(sx, sy, sz, p[0], p[1], p[2]); else spawnTracer(sx, sy, sz, p[0], p[1], p[2]);
     if (p[3]) spawnBurst(p[0], p[1], p[2], [0xc4281c, 0xff6b5a], 4, 4, 0.14);
     else spawnBurst(p[0], p[1], p[2], [0xdddddd, 0x999999], 3, 4, 0.1);
   }
   const dist = Math.hypot(m.o[0] - me.x, m.o[2] - me.z);
   if (w && dist < 90) sfx.shot(w.kind, clamp(1 - dist / 90, 0.05, 0.7));
+}
+
+// ------------------------------------------------------------------ CHUD cannon (code "imtuff"): one tap, giant sign
+function setChud(on) { chudOn = on; save.chudOn = on; persist(); if (on) { ads = false; reloading = false; } }
+let chudTex = null; const chudSigns = [];
+function spawnChud(sx, sy, sz, ex, ey, ez) {
+  if (!chudTex) {
+    const c = document.createElement('canvas'); c.width = 640; c.height = 240;
+    const x = c.getContext('2d'); x.font = '900 190px Impact, "Arial Black", sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
+    x.lineJoin = 'round'; x.lineWidth = 26; x.strokeStyle = '#000'; x.strokeText('CHUD', 320, 125);
+    x.fillStyle = '#ff2b2b'; x.fillText('CHUD', 320, 125);
+    chudTex = new THREE.CanvasTexture(c); chudTex.colorSpace = THREE.SRGBColorSpace;
+  }
+  const g = new THREE.Group();
+  const geo = new THREE.PlaneGeometry(8, 3), mat = new THREE.MeshBasicMaterial({ map: chudTex, transparent: true, alphaTest: 0.05 });
+  g.add(new THREE.Mesh(geo, mat));
+  const back = new THREE.Mesh(geo, mat); back.rotation.y = Math.PI; g.add(back); // readable from behind too
+  const dx = ex - sx, dy = ey - sy, dz = ez - sz, d = Math.hypot(dx, dy, dz) || 1;
+  g.position.set(sx + dx / d * 4, sy + dy / d * 4, sz + dz / d * 4);
+  g.lookAt(ex, ey, ez); scene.add(g);
+  chudSigns.push({ g, v: [dx / d * 85, dy / d * 85, dz / d * 85], life: Math.max(0.05, (d - 4) / 85) });
+}
+function updateChud(dt) {
+  for (let i = chudSigns.length - 1; i >= 0; i--) {
+    const c = chudSigns[i]; c.life -= dt;
+    c.g.position.x += c.v[0] * dt; c.g.position.y += c.v[1] * dt; c.g.position.z += c.v[2] * dt;
+    if (c.life <= 0) { scene.remove(c.g); chudSigns.splice(i, 1); }
+  }
 }
 
 // ------------------------------------------------------------------ elytra (code "ningley"): Space in the air = glide, F = infinite fireworks
@@ -1030,7 +1068,8 @@ function doShoot() {
   const tw = rayWorld(MAP.boxes, ox, oy, oz, d0[0], d0[1], d0[2], 150);
   const dist = tw < 0 ? 120 : tw;
   const sx = ox + _f.x * 0.8 + _r.x * 0.22 - _u.x * 0.18, sy = oy + _f.y * 0.8 + _r.y * 0.22 - _u.y * 0.18, sz = oz + _f.z * 0.8 + _r.z * 0.22 - _u.z * 0.18;
-  spawnTracer(sx, sy, sz, ox + d0[0] * dist, oy + d0[1] * dist, oz + d0[2] * dist);
+  if (chudOn) spawnChud(sx, sy, sz, ox + d0[0] * dist, oy + d0[1] * dist, oz + d0[2] * dist);
+  else spawnTracer(sx, sy, sz, ox + d0[0] * dist, oy + d0[1] * dist, oz + d0[2] * dist);
   if (tw >= 0) spawnBurst(ox + d0[0] * dist, oy + d0[1] * dist, oz + d0[2] * dist, [0xdddddd, 0x999999], 3, 4, 0.1);
   sfx.shot(w.kind, 1);
   kick = Math.min(1.5, kick + 0.5 + w.recoil * 0.06);
@@ -1107,7 +1146,7 @@ function updateMe(dt) {
   const fov = baseFov / (1 + (w.zoom - 1) * adsT);
   if (Math.abs(camera.fov - fov) > 0.05) { camera.fov = fov; camera.updateProjectionMatrix(); }
   // viewmodel
-  setViewGun(activeLoadout[slot]);
+  setViewGun(chudOn ? 'chud' : activeLoadout[slot]);
   const scoped = w.scope && adsT > 0.85;
   vm.visible = !scoped && !secretOn && swingT <= 0;
   $('scope').style.display = scoped ? 'block' : 'none';
@@ -1145,7 +1184,7 @@ function frame() {
   if (me.alive) updateMe(dt); else { updateLobbyCam(dt); gliding = false; }
   updateMelee(dt); updateSecretHud(); if (elyOn) { $('elyHud').classList.toggle('gl', gliding); $('eS').textContent = gliding ? '🪽 GLIDING' : '🪽 SPACE (air) GLIDE'; $('eF').textContent = 'F FIREWORK' + (fwCd > 0 ? ' ' + fwCd.toFixed(1) + 's' : ''); }
   updateRemotes(dt);
-  updateFX(dt);
+  updateFX(dt); updateChud(dt);
   if (me.alive) updateHUD();
   sendState(t);
   renderer.render(scene, camera);
@@ -1215,4 +1254,4 @@ renderAll();
 frame();
 
 // debug hook for automated smoke tests
-window.__bk = { loadMap, get MAP() { return MAP; }, me, remotes, set locked(v) { locked = v; }, set mouseDown(v) { mouseDown = v; }, get ammo() { return ammo; }, get phase() { return phase; }, get connected() { return connected; }, roster, save };
+window.__bk = { loadMap, get MAP() { return MAP; }, me, remotes, set locked(v) { locked = v; }, set mouseDown(v) { mouseDown = v; }, get ammo() { return ammo; }, get phase() { return phase; }, get connected() { return connected; }, roster, save, spawnChud, chudSigns };
