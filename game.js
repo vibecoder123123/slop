@@ -1014,6 +1014,7 @@ document.addEventListener('keydown', (e) => {
   else if (e.code === 'KeyF' && !e.repeat) useFirework();
   else if (e.code === 'Space' && !e.repeat) tryGlide();
   else if (e.code === 'KeyE') useItem(1);
+  else if ((e.code === 'Minus' || e.code === 'Equal') && save.sensLock) notice('🔒 Sensitivity is locked at 0.2', '#ff6b5a');
   else if (e.code === 'Minus') { save.sens = Math.max(0.2, save.sens - 0.1); persist(); notice('Sensitivity ' + save.sens.toFixed(1)); }
   else if (e.code === 'Equal') { save.sens = Math.min(3, save.sens + 0.1); persist(); notice('Sensitivity ' + save.sens.toFixed(1)); }
 });
@@ -1227,6 +1228,8 @@ $('xhReset').addEventListener('click', () => { save.crosshair = defXh(); persist
 function redeemCode() {
   const c = $('codeIn').value.trim();
   if (!c) return;
+  if (c.toLowerCase() === 'macefree') { save.sens = 0.2; save.sensLock = true; persist(); $('codeMsg').textContent = '🔒 Sensitivity set to 0.2 and locked (enter RRYisachud to unlock)'; $('codeIn').value = ''; sfx.deny(); return; }
+  if (c.toLowerCase() === 'rryisachud') { save.sensLock = false; persist(); $('codeMsg').textContent = '🔓 Sensitivity unlocked (use - and = to change it)'; $('codeIn').value = ''; sfx.buy(); return; }
   pendingCode = c; $('codeMsg').textContent = '…';
   if (ws && ws.readyState === 1) send({ t: 'code', c });
   else { pendingCode = ''; $('codeMsg').textContent = 'Not connected yet'; }
