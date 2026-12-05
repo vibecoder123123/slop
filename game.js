@@ -547,13 +547,14 @@ function endGlide() { gliding = false; fws.length = 0; glideAcc = 0; }
 function startGlide() {
   if (gliding) return;
   gliding = true; glideAcc = 0; glideGrace = 0.2; me.onGround = false;
+  if (me.vy > 0) me.vy = 0; // the elytra never lifts you by itself
 }
 function elyReady() { return elyOn && me.alive && locked && phase === 'active'; }
-function tryGlide() { if (elyReady() && !gliding && !me.onGround && dashT <= 0) startGlide(); }
+function tryGlide() { if (elyReady() && !gliding && !me.onGround) startGlide(); }
 function useFirework() {
   if (!elyReady() || fwCd > 0) return;
   fwCd = ELY.FW_CD;
-  if (!gliding) { if (me.onGround) { me.vy = MOVE.JUMP; me.onGround = false; } startGlide(); }
+  if (!gliding) { if (me.onGround) return; startGlide(); } // fireworks only work while airborne
   fws.push(ELY.FW_TICKS);
   sfx.firework(); spawnBurst(me.x, me.y + 1, me.z, [0xffd23f, 0xff7a3d, 0xffffff], 10, 5, 0.18);
 }
@@ -615,8 +616,8 @@ function showMelee(kind) { setMvmKind(kind); mvm.visible = true; swingT = 0.001;
 function updateMelee(dt) {
   if (!secretOn || !me.alive) { mvm.visible = false; swingT = 0; holdT = 0; return; }
   mvm.visible = true;
-  if (holdT > 0) { // spear held out in front for the whole dash
-    holdT -= dt; setMvmKind('spear');
+  if (holdT > 0 || (keys.KeyV && locked)) { // spear stays out for the dash and for as long as V is held
+    holdT = Math.max(0, holdT - dt); setMvmKind('spear');
     mvm.position.set(0.22, -0.2, -0.75); mvm.rotation.set(0.03, 0.07, 0);
     return;
   }
@@ -648,7 +649,8 @@ function doMelee(kind) {
   if (kind === 'spear') { // minecraft-style lunge: charge forward with the spear out
     const hl = Math.hypot(_f.x, _f.z) || 1;
     dashDir = [_f.x / hl, _f.z / hl]; dashT = 0.4; holdT = 0.4; dashPing = 0.1; kick = 0.3;
-    if (me.onGround) { me.vy = 2.5; me.onGround = false; }
+    if (gliding) { me.vx += _f.x * 14; me.vy += _f.y * 14; me.vz += _f.z * 14; } // lunge while gliding = a forward burst along your look
+    else if (me.onGround) { me.vy = 2.5; me.onGround = false; }
   } else { showMelee(kind); kick = 0.5; }
 }
 function doWind() {
@@ -1058,10 +1060,9 @@ function updateMe(dt) {
   const l = Math.hypot(wx, wz); if (l > 1) { wx /= l; wz /= l; }
   const hasIn = (fw !== 0 || st !== 0);
   const ctl = me.onGround ? (hasIn ? 26 : 48) : 2.5; // snappy start/stop on the ground, floaty in the air
-  if (dashT > 0) gliding = false;
   fwCd -= dt; glideGrace -= dt;
   if (dashT > 0) { // spear lunge overrides movement for its duration
-    dashT -= dt; dashPing -= dt; me.vx = dashDir[0] * 17; me.vz = dashDir[1] * 17;
+    dashT -= dt; dashPing -= dt; if (!gliding) { me.vx = dashDir[0] * 17; me.vz = dashDir[1] * 17; }
     if (dashPing <= 0) { dashPing = 0.08; viewBasis(); send({ t: 'melee', k: 'spear', cont: 1, d: [r3(_f.x), r3(_f.y), r3(_f.z)] }); }
   }
   kbT = Math.max(0, kbT - dt);
