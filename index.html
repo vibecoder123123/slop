@@ -124,6 +124,8 @@ td.n,th.n{text-align:right}
 #modeBar{display:flex;gap:8px;align-items:center}
 #modeBar .btn{font-size:16px;padding:8px 14px;opacity:.6}
 #modeBar .btn.on{opacity:1;outline:3px solid #ffd23f}
+#roomLbl{font-size:14px;color:#ffd23f;background:rgba(0,0,0,.5);padding:4px 10px;border-radius:6px;letter-spacing:1px}
+#roomNew{font-size:14px!important;padding:8px 10px!important;opacity:1!important}
 #roomIn{width:150px;font-size:14px;padding:8px;border-radius:8px;border:3px solid #000;text-transform:uppercase}
 #lbTimer{font-size:20px;background:rgba(0,0,0,.5);padding:6px 18px;border-radius:10px;border:3px solid #000}
 #lbCoins{font-size:24px;color:#ffd23f;text-shadow:0 2px 0 #000}
@@ -206,7 +208,7 @@ td.n,th.n{text-align:right}
   <div class="lbTop">
     <h1>BLOCK KILLS</h1>
     <div id="lbTimer">--</div>
-    <div id="modeBar"><button id="modeFfa" class="btn">FFA</button><button id="mode1" class="btn">1V1</button><button id="mode2" class="btn">2V2</button><input id="roomIn" placeholder="ROOM CODE" maxlength="8" autocomplete="off"></div>
+    <div id="modeBar"><button id="modeFfa" class="btn">FFA</button><button id="mode1" class="btn">1V1</button><button id="mode2" class="btn">2V2</button><input id="roomIn" placeholder="ROOM CODE" maxlength="8" autocomplete="off"><button id="roomNew" class="btn" title="Make a private room code">🎲 NEW</button><span id="roomLbl"></span></div>
     <div style="display:flex;gap:14px;align-items:center"><button id="xhBtn" class="btn" style="font-size:16px;padding:8px 16px">🎯 CROSSHAIR</button><input id="codeIn" type="password" autocomplete="off" placeholder="CODE" maxlength="20" autocomplete="off" style="width:90px;padding:8px;font-size:15px;border-radius:6px;border:2px solid #444;background:#111;color:#fff;text-transform:lowercase"><button id="codeBtn" class="btn" style="font-size:14px;padding:8px 12px">REDEEM</button><span id="codeMsg" style="font-size:13px;min-width:120px"></span><div id="lbCoins">🪙 0</div></div>
   </div>
   <div class="lbMain">

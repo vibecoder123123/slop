@@ -126,7 +126,7 @@ let ws = null, connected = false, myId = 0, reconnectTimer = 0, reconnectDelay =
 let clockOffset = Date.now() - performance.now();
 const estNow = () => performance.now() + clockOffset;
 let phase = 'active', phaseEnds = Date.now() + 300000;
-let gameMode = 'ffa', needN = 1, haveN = 1, myTeam = -1;
+let roomKey = '', gameMode = 'ffa', needN = 1, haveN = 1, myTeam = -1;
 const roster = new Map(); // id -> {name,kills,deaths,streak,alive}
 let rosterVersion = 0;
 let respawnAt = 0;
@@ -355,7 +355,7 @@ function onMsg(m) {
       if (m.build) { const sb = sessionStorage.getItem('bk.build'); if (sb && sb !== m.build) { sessionStorage.setItem('bk.build', m.build); location.reload(); return; } sessionStorage.setItem('bk.build', m.build); }
       connected = true; myId = m.id;
       clockOffset = m.st - performance.now();
-      phase = m.phase; phaseEnds = m.endsAt; gameMode = m.mode || 'ffa'; needN = m.need || 1; haveN = m.have || 1; myTeam = m.team != null ? m.team : -1; updateModeBar();
+      phase = m.phase; phaseEnds = m.endsAt; gameMode = m.mode || 'ffa'; needN = m.need || 1; haveN = m.have || 1; myTeam = m.team != null ? m.team : -1; roomKey = m.room || ''; updateModeBar();
       if (m.next != null) nextIdx = m.next;
       if (m.map != null && m.map !== mapIdx) loadMap(m.map);
       setRoster(m.roster);
@@ -1235,7 +1235,15 @@ $('xhReset').addEventListener('click', () => { save.crosshair = defXh(); persist
 function updateModeBar() {
   for (const [id, mode] of [['modeFfa', 'ffa'], ['mode1', 'd1'], ['mode2', 'd2']]) { const b = $(id); if (b) b.classList.toggle('on', (save.mode || 'ffa') === mode); }
   const r = $('roomIn'); if (r && document.activeElement !== r) r.value = save.room || '';
+  const code = roomKey.split(':')[1] || '';
+  const priv = code && !code.startsWith('pub');
+  $('roomLbl').textContent = priv ? '🔑 ROOM ' + code.toUpperCase() + ' — share this code' : (roomKey ? (roomKey.startsWith('ffa') ? 'PUBLIC' : 'PUBLIC MATCH') : '');
 }
+$('roomNew').addEventListener('click', () => {
+  const code = Math.random().toString(36).slice(2, 7);
+  save.room = code; if (save.mode === 'ffa' || !save.mode) save.mode = 'd1';
+  persist(); roomKey = ''; updateModeBar(); if (ws) { try { ws.close(); } catch {} }
+});
 function setMode(mode) {
   if ((save.mode || 'ffa') === mode) return;
   save.mode = mode; persist(); updateModeBar();
