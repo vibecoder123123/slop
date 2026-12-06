@@ -1,6 +1,6 @@
 // game.js — Block Kills client
 import * as THREE from '/three/three.module.min.js';
-import { WEAPONS, ITEMS, TIERS, tierFor, P, MOVE, ARENA, MAX_HP, PRIMARIES, SECONDARIES, getMap, getLighting, MAP_NAMES, moveAndCollide, rayWorld, sanitizeLoadout, ELY, elytraTick, CHUD_GUN } from '/shared.js';
+import { WEAPONS, ITEMS, TIERS, tierFor, P, MOVE, ARENA, MAX_HP, PRIMARIES, SECONDARIES, getMap, getLighting, MAP_NAMES, moveAndCollide, rayWorld, sanitizeLoadout, ELY, elytraTick, CHUD_GUN, grenadePath } from '/shared.js';
 import { initAudio, sfx, toggleMute } from '/audio.js';
 import { makePlayerModel, makeGunModel, makeTag, updateTag, lambert } from '/models.js';
 
@@ -1055,6 +1055,29 @@ function useItem(i) {
   protUntil = 0;
 }
 
+// ---- grenade path preview: a line along the exact flight path and a marker where it will blow up
+let grenLine = null, grenMark = null;
+function updateGrenadePreview() {
+  const slotI = activeLoadout.i1 === 'grenade' ? 0 : activeLoadout.i2 === 'grenade' ? 1 : -1;
+  const show = slotI >= 0 && me.alive && locked && phase === 'active' && performance.now() >= itemEnd[slotI];
+  if (!grenLine) {
+    grenLine = new THREE.Line(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(60 * 3), 3)),
+      new THREE.LineBasicMaterial({ color: 0xff9a3d, transparent: true, opacity: 0.85, depthTest: false }));
+    grenLine.renderOrder = 8; grenLine.frustumCulled = false; scene.add(grenLine);
+    grenMark = new THREE.Mesh(new THREE.RingGeometry(ITEMS.grenade.radius - 0.25, ITEMS.grenade.radius, 40), new THREE.MeshBasicMaterial({ color: 0xff5a2d, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthTest: false }));
+    grenMark.rotation.x = -Math.PI / 2; grenMark.renderOrder = 8; scene.add(grenMark);
+  }
+  grenLine.visible = grenMark.visible = show;
+  if (!show) return;
+  viewBasis();
+  const pts = grenadePath(me.x, me.y + P.EYE, me.z, _f.x, _f.y, _f.z, MAP.boxes, ITEMS.grenade.fuse);
+  const pos = grenLine.geometry.attributes.position, n = Math.min(pts.length, 60);
+  const ry = me.yaw, rx = Math.cos(ry) * 0.35, rz = -Math.sin(ry) * 0.35; // draw the line out of your hand so it isn't edge-on to the camera
+  for (let i = 0; i < n; i++) { const k = 1 - i / Math.max(1, n - 1); pos.setXYZ(i, pts[i][0] + rx * k, pts[i][1] - 0.3 * k, pts[i][2] + rz * k); }
+  grenLine.geometry.setDrawRange(0, n); pos.needsUpdate = true;
+  const e = pts[n - 1]; grenMark.position.set(e[0], e[1] + 0.05, e[2]);
+}
+
 // ------------------------------------------------------------------ shooting
 function doShoot() {
   const w = W();
@@ -1195,7 +1218,7 @@ function frame() {
   if (me.alive) updateMe(dt); else { updateLobbyCam(dt); gliding = false; }
   updateMelee(dt); updateSecretHud(); if (elyOn) { $('elyHud').classList.toggle('gl', gliding); $('eS').textContent = gliding ? '🪽 GLIDING' : '🪽 SPACE (air) GLIDE'; $('eF').textContent = 'F FIREWORK' + (fwCd > 0 ? ' ' + fwCd.toFixed(1) + 's' : ''); }
   updateRemotes(dt);
-  updateFX(dt); updateChud(dt);
+  updateFX(dt); updateChud(dt); updateGrenadePreview();
   if (me.alive) updateHUD();
   sendState(t);
   renderer.render(scene, camera);

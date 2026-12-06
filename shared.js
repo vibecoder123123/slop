@@ -38,7 +38,7 @@ export const ITEMS = {
   medkit:     { name: 'Medkit',     cost: 0,   cd: 18, heal: 45,            icon: '✚', color: '#4cd964', desc: 'Instantly heal 45 HP.' },
   shield:     { name: 'Shield',     cost: 200, cd: 25, absorb: 40, dur: 8,   icon: '🛡', color: '#4aa8ff', desc: 'Absorb 40 damage for 8 seconds.' },
   adrenaline: { name: 'Adrenaline', cost: 150, cd: 20, speed: 1.35, dur: 5,  icon: '⚡', color: '#ffd23f', desc: 'Move 35% faster for 5 seconds.' },
-  grenade:    { name: 'Grenade',    cost: 250, cd: 14, dmg: 100, radius: 6, fuse: 1.7, icon: '💣', color: '#ff7a3d', desc: 'Throw an explosive. Blast radius 6.' },
+  grenade:    { name: 'Grenade',    cost: 250, cd: 14, dmg: 120, radius: 6, fuse: 1.7, icon: '💣', color: '#ff7a3d', desc: 'Throw an explosive (120 dmg). Blast radius 6. Shows its path.' },
   radar:      { name: 'Radar',      cost: 300, cd: 30, dur: 6,             icon: '📡', color: '#ff4d6d', desc: 'See all enemies through walls for 6s.' },
 };
 
@@ -481,4 +481,36 @@ export function elytraTick(v, lx, ly, lz, fw = 0) {
   v.x *= 0.99; v.y *= 0.98; v.z *= 0.99;
   const sp = Math.hypot(v.x, v.y, v.z);
   if (sp > ELY.MAXV) { const k = ELY.MAXV / sp; v.x *= k; v.y *= k; v.z *= k; }
+}
+
+// ------------------------------------------------------------------ grenades (shared so the client can draw the exact flight path)
+export const GREN = { SPEED: 26, UP: 5, GRAV: 20 };
+export function grenadeStart(ex, ey, ez, dx, dy, dz) {
+  const l = Math.hypot(dx, dy, dz) || 1; dx /= l; dy /= l; dz /= l;
+  return { x: ex + dx * 0.6, y: ey + dy * 0.6, z: ez + dz * 0.6, vx: dx * GREN.SPEED, vy: dy * GREN.SPEED + GREN.UP, vz: dz * GREN.SPEED };
+}
+// one server tick of grenade physics (gravity, then two sub-steps of movement with bounces)
+export function grenadeTick(g, dt, boxes) {
+  g.vy -= GREN.GRAV * dt;
+  for (let sub = 0; sub < 2; sub++) {
+    const h = dt / 2;
+    for (const ax of ['x', 'y', 'z']) {
+      const old = g[ax];
+      g[ax] += g['v' + ax] * h;
+      let inside = false;
+      for (const b of boxes) {
+        if (g.x > b.minx - 0.15 && g.x < b.maxx + 0.15 && g.y > b.miny - 0.15 && g.y < b.maxy + 0.15 && g.z > b.minz - 0.15 && g.z < b.maxz + 0.15) { inside = true; break; }
+      }
+      if (inside) {
+        g[ax] = old; g['v' + ax] *= -0.45;
+        if (ax === 'y') { g.vx *= 0.7; g.vz *= 0.7; if (Math.abs(g.vy) < 1) g.vy = 0; }
+      }
+    }
+  }
+}
+// predicted path: points (one per tick) until the fuse runs out; the last point is where it blows up
+export function grenadePath(ex, ey, ez, dx, dy, dz, boxes, fuse) {
+  const g = grenadeStart(ex, ey, ez, dx, dy, dz), pts = [[g.x, g.y, g.z]];
+  for (let t = 0; t < fuse - 1e-6; t += 0.05) { grenadeTick(g, 0.05, boxes); pts.push([g.x, g.y, g.z]); }
+  return pts;
 }

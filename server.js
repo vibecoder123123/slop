@@ -325,14 +325,8 @@ function handleItem(p, m) {
   else if (id === 'grenade') {
     let d = (m.d || []).map(Number);
     if (d.length !== 3 || d.some((v) => !Number.isFinite(v))) d = [0, 0, -1];
-    const l = Math.hypot(d[0], d[1], d[2]) || 1;
-    const ex = p.x, ey = p.y + S.P.EYE, ez = p.z;
-    grenades.push({
-      id: nextGid++, owner: p,
-      x: ex + (d[0] / l) * 0.6, y: ey + (d[1] / l) * 0.6, z: ez + (d[2] / l) * 0.6,
-      vx: (d[0] / l) * 16, vy: (d[1] / l) * 16 + 4, vz: (d[2] / l) * 16,
-      fuse: it.fuse,
-    });
+    const gs0 = S.grenadeStart(p.x, p.y + S.P.EYE, p.z, d[0], d[1], d[2]);
+    grenades.push({ id: nextGid++, owner: p, ...gs0, fuse: it.fuse });
   }
   send(p, { t: 'itemok', i, id });
 }
@@ -350,22 +344,7 @@ function stepGrenades(dt) {
       if (burst) windBurst(g); else keep.push(g);
       continue;
     }
-    g.vy -= 20 * dt;
-    for (let sub = 0; sub < 2; sub++) {
-      const h = dt / 2;
-      for (const ax of ['x', 'y', 'z']) {
-        const old = g[ax];
-        g[ax] += g['v' + ax] * h;
-        let inside = false;
-        for (const b of boxes) {
-          if (g.x > b.minx - 0.15 && g.x < b.maxx + 0.15 && g.y > b.miny - 0.15 && g.y < b.maxy + 0.15 && g.z > b.minz - 0.15 && g.z < b.maxz + 0.15) { inside = true; break; }
-        }
-        if (inside) {
-          g[ax] = old; g['v' + ax] *= -0.45;
-          if (ax === 'y') { g.vx *= 0.7; g.vz *= 0.7; if (Math.abs(g.vy) < 1) g.vy = 0; }
-        }
-      }
-    }
+    S.grenadeTick(g, dt, boxes);
     if (g.fuse <= 0) { explode(g); continue; }
     keep.push(g);
   }
