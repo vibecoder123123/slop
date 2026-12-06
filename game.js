@@ -325,7 +325,7 @@ function connect() {
   try { ws = new WebSocket(wsUrl()); } catch { scheduleReconnect(); return; }
   ws.onopen = () => {
     reconnectDelay = 1000;
-    send({ t: 'join', name: save.name, loadout: activeLoadout, mode: save.mode || 'ffa', room: save.room || '' });
+    send({ t: 'join', name: save.name, loadout: activeLoadout, mode: save.mode || 'ffa', room: (save.mode || 'ffa') === 'ffa' ? '' : (save.room || '') }); // room codes only apply to 1v1/2v2; FFA is always the one public room
     if (save.code && save.secretOn) send({ t: 'code', c: save.code, set: true });
     if (save.chudCode && save.chudOn) send({ t: 'code', c: save.chudCode, set: true });
     if (save.elyCode && save.elyOn) send({ t: 'code', c: save.elyCode, set: true });
@@ -1255,6 +1255,7 @@ function renderTeams() {
   box.appendChild(cols);
   if (!isHost) { const n = document.createElement('div'); n.className = 'tnote'; n.textContent = 'Only the host can move players between teams.'; box.appendChild(n); }
 }
+save.mode = 'ffa'; // every page load starts in the public FFA room
 function updateModeBar() {
   for (const [id, mode] of [['modeFfa', 'ffa'], ['mode1', 'd1'], ['mode2', 'd2']]) { const b = $(id); if (b) b.classList.toggle('on', (save.mode || 'ffa') === mode); }
   const r = $('roomIn'); if (r && document.activeElement !== r) r.value = save.room || '';
