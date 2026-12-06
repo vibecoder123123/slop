@@ -166,8 +166,18 @@ export function makePlayerModel(shirt, pants) {
     wings.add(w);
   }
   group.add(wings);
+  // void mage look: glowing visor, dark cape, and a ring of orbs circling the body
+  const mageG = new THREE.Group(); mageG.visible = false; group.add(mageG);
+  const glow = new THREE.MeshBasicMaterial({ color: 0xb36bff });
+  const visor = box(0.46, 0.1, 0.05, glow, 0, 0.22, -0.21); headPivot.add(visor); visor.visible = false;
+  const cape = box(0.74, 0.95, 0.06, lambert(0x2a1745), 0, 0.95, 0.23); cape.visible = false; group.add(cape);
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.025, 6, 28), glow); ring.rotation.x = Math.PI / 2; ring.position.y = 1.1; mageG.add(ring);
+  const orbs = new THREE.Group(); orbs.position.y = 1.1; mageG.add(orbs);
+  for (let i = 0; i < 3; i++) { const o = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 6), new THREE.MeshBasicMaterial({ color: i === 0 ? 0x5ec8ff : i === 1 ? 0xff5e7e : 0xd9a6ff })); const a = i * Math.PI * 2 / 3; o.position.set(Math.cos(a) * 0.62, 0, Math.sin(a) * 0.62); orbs.add(o); }
   const plane = makePlane(shirt); plane.visible = false; plane.position.y = 0.9; group.add(plane);
   const api = { group, legL, legR, armL, armR, headPivot, hand, outline, bubble, shieldMesh, wings, plane, torso, gun: null, gunId: '', colors: [shirt, pants, 0xf5cd30] };
+  api.mageG = mageG; api.mageOrbs = orbs;
+  api.setMage = (on) => { if (api.isMage === on) return; api.isMage = on; mageG.visible = on; visor.visible = on; cape.visible = on; };
   api.setPlane = (on) => { // plane mode: swap the little person for a plane
     if (api.isPlane === on) return; api.isPlane = on;
     plane.visible = on; for (const o of [torso, legL, legR, armL, armR, headPivot]) o.visible = !on;

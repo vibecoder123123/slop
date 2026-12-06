@@ -224,6 +224,8 @@ function updateRemotes(dt) {
     const dist = Math.hypot(s.x - me.x, s.z - me.z);
     e.tag.sprite.visible = dist < 70 && !(radar && false) && !(e.fl & 128);
     e.model.group.visible = !(e.fl & 128);
+    e.model.setMage(!!(e.fl & 512));
+    if (e.fl & 512) { e.model.mageOrbs.rotation.y += dt * (e.fl & 256 ? 5 : 2.2); e.model.mageG.position.y = (e.fl & 256) ? 0.15 + Math.sin(time * 3) * 0.08 : 0; if ((e.fl & 256) && Math.random() < dt * 25) spawnBurst(s.x, s.y + 0.4, s.z, [0xb36bff, 0x5ec8ff, 0xffffff], 2, 1.4, 0.14); }
     digMarker(e, !!(e.fl & 128), s.x, s.z, dt);
   }
 }
@@ -346,6 +348,7 @@ function connect() {
     if (save.elyCode && save.elyOn) send({ t: 'code', c: save.elyCode, set: true });
     if (save.planeCode && save.planeOn) send({ t: 'code', c: save.planeCode, set: true });
     if (save.digCode && save.digOn) send({ t: 'code', c: save.digCode, set: true });
+    if (save.mageCode && save.mageOn) send({ t: 'code', c: save.mageCode, set: true });
   };
   ws.onmessage = (ev) => { let m; try { m = JSON.parse(ev.data); } catch { return; } onMsg(m); };
   const hostName = wsUrl().replace(/^wss?:\/\//, '').split('/')[0];
@@ -390,6 +393,10 @@ function onMsg(m) {
       if (m.map != null && m.map !== mapIdx) loadMap(m.map);
       if (phase === 'active') { lastResult = null; renderLastResult(); respawnAt = 0; }
       break;
+    case 'blinkfx': { const c = [0xb36bff, 0xffffff, 0x7a3dff]; spawnBurst(m.x0, m.y0 + 1, m.z0, c, 16, 5, 0.22); spawnBurst(m.x1, m.y1 + 1, m.z1, c, 22, 6, 0.26); addRing(m.x1, m.y1 + 0.1, m.z1, 2.5, 0xb36bff, 0.35); const d = Math.hypot(m.x1 - me.x, m.z1 - me.z); if (d < 3) shake = Math.max(shake, 0.25); break; }
+    case 'shockfx': addRing(m.x, m.y + 0.2, m.z, 9, 0xb36bff, 0.5); addRing(m.x, m.y + 0.8, m.z, 6, 0x5ec8ff, 0.4); spawnBurst(m.x, m.y + 1, m.z, [0xb36bff, 0x5ec8ff, 0xffffff], 28, 9, 0.2); sfx.boom(); if (Math.hypot(m.x - me.x, m.z - me.z) < 14) shake = Math.max(shake, 0.6); break;
+    case 'stun': if (stunT <= 0) { showBanner('DOMAIN EXPANSION', 'you are frozen'); sfx.deny(); } stunT = Math.max(stunT, m.ms / 1000); break;
+    case 'domok': domCd = m.cd; showBanner('DOMAIN EXPANSION', 'void unleashed'); sfx.boom(); shake = Math.max(shake, 0.8); break;
     case 'dug':
       if (m.ug) { ug = true; me.y = -2.5; me.vx = me.vy = me.vz = 0; me.onGround = false; digPing = 0; sfx.boom && sfx.boom(); }
       else { ug = false; me.y = 0; me.vy = 0; me.onGround = true; burstDirt(me.x, me.z, 14); }
@@ -411,6 +418,14 @@ function onMsg(m) {
     case 'boom': onBoom(m); break;
     case 'bombok': if (m.k === 'n') nukeCd = m.cd; else bombCd = m.cd; break;
     case 'unlocked':
+      if (m.mage) {
+        setMage(!!m.on);
+        if (pendingCode) {
+          if (m.on) save.mageCode = pendingCode; persist(); pendingCode = '';
+          notice(m.on ? '🔮 OJOG ON: C blink · F fly · X shockwave · G domain' : '🔮 OJOG OFF', m.on ? '#b36bff' : '#ffd23f');
+          $('codeMsg').textContent = m.on ? '✅ OJOG ON: C blink · F fly · X shockwave · G domain (enter code again to switch off)' : '🔮 OJOG OFF (enter code again to switch on)';
+        } break;
+      }
       if (m.dig) {
         setDig(!!m.on);
         if (pendingCode) {
@@ -448,7 +463,7 @@ function onMsg(m) {
         notice(m.on ? '🔓 Secret mode ON: Spear [V] · Mace [X] · Wind Charges [C]' : '🔫 Secret mode OFF: gun back', m.on ? '#7CFC9A' : '#ffd23f');
         $('codeMsg').textContent = m.on ? '✅ ON: V spear · X mace · C wind (enter code again to switch off)' : '🔫 OFF (enter code again to switch on)';
       } break;
-    case 'badcode': if (pendingCode) { pendingCode = ''; $('codeMsg').textContent = '❌ Wrong code'; sfx.deny(); } else { save.code = ''; save.secretOn = false; save.elyCode = ''; save.elyOn = false; save.chudCode = ''; save.chudOn = false; save.planeCode = ''; save.planeOn = false; save.digCode = ''; save.digOn = false; persist(); } break;
+    case 'badcode': if (pendingCode) { pendingCode = ''; $('codeMsg').textContent = '❌ Wrong code'; sfx.deny(); } else { save.code = ''; save.secretOn = false; save.elyCode = ''; save.elyOn = false; save.chudCode = ''; save.chudOn = false; save.planeCode = ''; save.planeOn = false; save.digCode = ''; save.digOn = false; save.mageCode = ''; save.mageOn = false; persist(); } break;
     case 'kb': me.vx += m.vx; me.vz += m.vz; me.vy = m.vy; me.onGround = false; kbT = 0.7; break;
     case 'wburst': onWindBurst(m); break;
     case 'teamSet': myTeam = m.team; renderTeams(); break;
@@ -486,8 +501,8 @@ function onSnapshot(m) {
   for (const g of m.gs) {
     gseen.add(g[0]);
     let gm = grenadeMeshes.get(g[0]);
-    if (!gm) { gm = g[4] >= 2 ? bombMesh(g[4]) : new THREE.Mesh(g[4] ? windGeo : grenadeGeo, g[4] ? windMat : grenadeMat); scene.add(gm); grenadeMeshes.set(g[0], gm); }
-    if (g[4] >= 2) { // bombs: point along the fall and leave a smoke trail
+    if (!gm) { gm = g[4] === 4 ? domainMesh() : g[4] >= 2 ? bombMesh(g[4]) : new THREE.Mesh(g[4] ? windGeo : grenadeGeo, g[4] ? windMat : grenadeMat); scene.add(gm); grenadeMeshes.set(g[0], gm); }
+    if (g[4] === 2 || g[4] === 3) { // bombs: point along the fall and leave a smoke trail
       const dx = g[1] - gm.position.x, dy = g[2] - gm.position.y, dz = g[3] - gm.position.z;
       if (dx * dx + dy * dy + dz * dz > 1e-4) gm.lookAt(g[1] + dx, g[2] + dy, g[3] + dz);
       spawnBurst(g[1], g[2], g[3], g[4] === 3 ? [0xff9a1f, 0xffd23f, 0x888888] : [0xbbbbbb, 0x888888, 0xffb347], g[4] === 3 ? 3 : 1, 0.6, g[4] === 3 ? 0.5 : 0.12);
@@ -497,7 +512,7 @@ function onSnapshot(m) {
   for (const [id, gm] of grenadeMeshes) if (!gseen.has(id)) { scene.remove(gm); grenadeMeshes.delete(id); }
 }
 function onSpawn(m) {
-  endGlide(); ug = false; me.pit = false; me.x = m.x; me.y = m.y; me.z = m.z; me.vx = me.vy = me.vz = 0; me.onGround = true;
+  endGlide(); ug = false; me.pit = false; flying = false; stunT = 0; me.x = m.x; me.y = m.y; me.z = m.z; me.vx = me.vy = me.vz = 0; me.onGround = true;
   me.yaw = m.yaw; me.pitch = 0; recoilP = recoilY = 0;
   me.alive = true; me.hp = MAX_HP; me.shield = 0; me.streak = 0; me.fl = 0;
   protUntil = performance.now() + m.prot;
@@ -568,7 +583,7 @@ function onHurt(m) {
 function onKillFeed(m) {
   const feed = $('killfeed');
   const d = document.createElement('div');
-  const wname = m.w === 'grenade' ? '💣' : m.w === 'spear' ? '🔱 Spear' : m.w === 'mace' ? '🔨 Mace' : m.w === 'wind' ? '🌀 Wind' : m.w === 'sword' ? '⛏️ Dig Sword' : m.w === 'bomb' ? '✈️ Bomb' : m.w === 'nuke' ? '☢️ Nuke' : (WEAPONS[m.w] ? WEAPONS[m.w].name : '');
+  const wname = m.w === 'grenade' ? '💣' : m.w === 'spear' ? '🔱 Spear' : m.w === 'mace' ? '🔨 Mace' : m.w === 'wind' ? '🌀 Wind' : m.w === 'sword' ? '⛏️ Dig Sword' : m.w === 'void' ? '🔮 Ojog' : m.w === 'bomb' ? '✈️ Bomb' : m.w === 'nuke' ? '☢️ Nuke' : (WEAPONS[m.w] ? WEAPONS[m.w].name : '');
   d.textContent = m.self ? m.vn + ' blew themselves up' : m.kn + '  [' + wname + ']' + (m.hs ? ' 🎯' : '') + '  ' + m.vn + (m.ks >= 3 ? '   🔥' + m.ks : '');
   if (m.k === myId || m.v === myId) d.className = 'me';
   feed.appendChild(d);
@@ -707,6 +722,44 @@ function renderVote() {
   });
   voteEl.appendChild(row);
 }
+let mageOn = false, flying = false, stunT = 0, blinkCd = 0, shockCd = 0, domCd = 0, mageHud = null;
+const rings = [];
+function addRing(x, y, z, maxR, color, dur) {
+  const m = new THREE.Mesh(new THREE.RingGeometry(0.85, 1, 40), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false }));
+  m.rotation.x = -Math.PI / 2; m.position.set(x, y, z); scene.add(m); rings.push({ m, t: 0, maxR, dur });
+}
+function domainMesh() {
+  const g = new THREE.Group(), R = 13;
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(R, 40, 28), new THREE.MeshBasicMaterial({ color: 0x03000a, side: THREE.DoubleSide, transparent: true, opacity: 0.93, depthWrite: false }));
+  const edge = new THREE.Mesh(new THREE.SphereGeometry(R * 1.003, 24, 16), new THREE.MeshBasicMaterial({ color: 0x8a4dff, wireframe: true, transparent: true, opacity: 0.35 }));
+  const stars = new THREE.BufferGeometry(), pos = new Float32Array(420 * 3);
+  for (let i = 0; i < 420; i++) { const u = Math.random() * 2 - 1, a = Math.random() * 6.283, r = R * (0.25 + Math.random() * 0.74), q = Math.sqrt(1 - u * u); pos[i * 3] = Math.cos(a) * q * r; pos[i * 3 + 1] = u * r; pos[i * 3 + 2] = Math.sin(a) * q * r; }
+  stars.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  const pts = new THREE.Points(stars, new THREE.PointsMaterial({ color: 0xdcc8ff, size: 2.6, sizeAttenuation: false, transparent: true, opacity: 0.9, depthWrite: false }));
+  const floor = new THREE.Mesh(new THREE.CircleGeometry(R, 48), new THREE.MeshBasicMaterial({ color: 0x4a1fa8, transparent: true, opacity: 0.35, side: THREE.DoubleSide, depthWrite: false })); floor.rotation.x = -Math.PI / 2; floor.position.y = 0.06;
+  g.add(dome, edge, pts, floor); g.userData = { dom: 1, t: 0, pts, edge, dome, floor };
+  const gg = new THREE.Group(); gg.add(g); gg.userData = g.userData; gg.userData.inner = g; return gg;
+}
+function updateMageFx(dt) {
+  for (let i = rings.length - 1; i >= 0; i--) { const o = rings[i]; o.t += dt; const k = o.t / o.dur; if (k >= 1) { scene.remove(o.m); rings.splice(i, 1); continue; } o.m.scale.setScalar(0.5 + k * o.maxR); o.m.material.opacity = 0.9 * (1 - k); }
+  for (const gm of grenadeMeshes.values()) if (gm.userData && gm.userData.dom) {
+    const u = gm.userData; u.t += dt; const k = Math.min(1, u.t / 0.7), e = 1 - Math.pow(1 - k, 3);
+    gm.scale.setScalar(Math.max(0.02, e)); u.pts.rotation.y += dt * 0.25; u.edge.rotation.y -= dt * 0.12; u.edge.material.opacity = 0.25 + Math.sin(u.t * 3) * 0.1;
+  }
+  blinkCd -= dt; shockCd -= dt; domCd -= dt;
+  if (mageOn && mageHud) mageHud.textContent = '🔮 C BLINK' + (blinkCd > 0 ? ' …' : '') + '  ·  F FLY' + (flying ? ' ON' : '') + '  ·  X SHOCK' + (shockCd > 0 ? ' ' + Math.ceil(shockCd) + 's' : '') + '  ·  G DOMAIN' + (domCd > 0 ? ' ' + Math.ceil(domCd) + 's' : ' READY');
+}
+function setMage(on) {
+  mageOn = on; save.mageOn = on; persist();
+  if (!on) flying = false;
+  if (!mageHud) { mageHud = document.createElement('div'); mageHud.style.cssText = 'position:fixed;left:50%;bottom:70px;transform:translateX(-50%);padding:6px 14px;background:rgba(30,10,60,.7);border:1px solid #b36bff;color:#fff;font:700 15px system-ui,sans-serif;border-radius:8px;z-index:20;display:none;letter-spacing:.5px'; document.body.appendChild(mageHud); }
+  mageHud.style.display = on ? 'block' : 'none';
+}
+const mageReady = () => mageOn && me.alive && locked && phase === 'active' && stunT <= 0 && !me.pit;
+function toggleFly() { if (!mageReady()) return; flying = !flying; if (flying) { me.vy = Math.max(me.vy, 4); me.onGround = false; } notice(flying ? '🕊️ Flight ON (Space up, Z/V down)' : 'Flight OFF', '#b36bff'); }
+function doBlink() { if (!mageReady() || blinkCd > 0) return; blinkCd = 1.8; viewBasis(); send({ t: 'blink', d: [r3(_f.x), r3(_f.y), r3(_f.z)] }); sfx.firework && sfx.firework(); }
+function doShock() { if (!mageReady() || shockCd > 0) return; shockCd = 6; send({ t: 'shock' }); }
+function doDomain() { if (!mageReady() || domCd > 0) return; send({ t: 'domain' }); }
 let planeOn = false, bombCd = 0, nukeCd = 0, planeSelf = null, planeBank = 0, nukeFlash = 0, planeHud = null;
 function setPlane(on) {
   planeOn = on; save.planeOn = on; persist();
@@ -1199,9 +1252,10 @@ document.addEventListener('keydown', (e) => {
   else if (e.code === 'KeyR') startReload();
   else if (e.code === 'KeyQ') useItem(0);
   else if (e.code === 'KeyV' && !e.repeat) { if (digOn) requestDig(); else doMelee('spear'); }
-  else if (e.code === 'KeyX' && !e.repeat) doMelee('mace');
-  else if (e.code === 'KeyC' && !e.repeat) { if (planeOn) dropBomb(); else doWind(); }
-  else if (e.code === 'KeyF' && !e.repeat) { if (digOn) doDigDash(); else if (planeOn) dropNuke(); else useFirework(); }
+  else if (e.code === 'KeyX' && !e.repeat) { if (mageOn) doShock(); else doMelee('mace'); }
+  else if (e.code === 'KeyG' && !e.repeat) { if (mageOn) doDomain(); }
+  else if (e.code === 'KeyC' && !e.repeat) { if (mageOn) doBlink(); else if (planeOn) dropBomb(); else doWind(); }
+  else if (e.code === 'KeyF' && !e.repeat) { if (mageOn) toggleFly(); else if (digOn) doDigDash(); else if (planeOn) dropNuke(); else useFirework(); }
   else if (e.code === 'Space' && !e.repeat) tryGlide();
   else if (e.code === 'KeyE') useItem(1);
   else if ((e.code === 'Minus' || e.code === 'Equal') && save.sensLock) notice('🔒 Sensitivity is locked at 0.2', '#ff6b5a');
@@ -1306,13 +1360,14 @@ function updateMe(dt) {
   // movement
   let fw = (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0), st = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0);
   if (!locked) { fw = 0; st = 0; }
-  const wantCrouch = !!(keys.KeyV && !secretOn && !digOn || keys.KeyZ) && locked && !gliding && !planeOn && !ug; // V crouches (when the spear isn't on V); Z always does
+  if (stunT > 0) { stunT -= dt; fw = 0; st = 0; me.vx = 0; me.vz = 0; dashT = 0; }
+  const wantCrouch = !!(keys.KeyV && !secretOn && !digOn || keys.KeyZ) && locked && !gliding && !planeOn && !ug && !(mageOn && flying); // V crouches (when the spear isn't on V); Z always does
   // stand up only if there's room above (so you can crouch under low gaps and stay low until clear)
   crouching = wantCrouch || (crouching && me.h && embedded(me.x, me.y, me.z, MAP.boxes, 0.05, 0));
   me.h = crouching ? CROUCH_H : 0; crouchK += ((crouching ? 1 : 0) - crouchK) * Math.min(1, dt * 12);
   sprinting = !!keys.ShiftLeft && fw > 0 && adsT < 0.3 && locked && !crouching;
   const adren = me.fl & 2 ? ITEMS.adrenaline.speed : 1;
-  const speed = (sprinting ? MOVE.SPRINT : MOVE.WALK) * w.speed * (tier ? tier.speed : 1) * adren * (1 - adsT * 0.3) * (crouching ? 0.45 : 1);
+  const speed = (sprinting ? MOVE.SPRINT : MOVE.WALK) * w.speed * (tier ? tier.speed : 1) * adren * (1 - adsT * 0.3) * (crouching ? 0.45 : 1) * (mageOn && flying ? 1.5 : 1);
   let wx = -Math.sin(me.yaw) * fw + Math.cos(me.yaw) * st;
   let wz = -Math.cos(me.yaw) * fw - Math.sin(me.yaw) * st;
   const l = Math.hypot(wx, wz); if (l > 1) { wx /= l; wz /= l; }
@@ -1335,9 +1390,14 @@ function updateMe(dt) {
     me.vz += (wz * speed - me.vz) * Math.min(1, ctl * dt);
   }
   if (planeOn || ug) { /* flown / dug elsewhere */ }
+  else if (mageOn && flying) { // hover: Space up, Z / V down
+    const up = locked && stunT <= 0 ? (keys.Space ? 1 : 0) - (keys.KeyZ || keys.KeyV ? 1 : 0) : 0;
+    me.vy += (up * 9 - me.vy) * Math.min(1, dt * 7); me.onGround = false;
+    if (up === 0 && Math.abs(me.vy) < 0.15) me.vy = Math.sin(time * 2) * 0.12;
+  }
   else if (gliding) glidePhys(dt);
   else {
-    if (me.onGround) { me.vy = Math.max(me.vy, -1); if (keys.Space && locked) { me.vy = MOVE.JUMP; me.onGround = false; } }
+    if (me.onGround) { me.vy = Math.max(me.vy, -1); if (keys.Space && locked && stunT <= 0) { me.vy = MOVE.JUMP; me.onGround = false; } }
     me.vy -= MOVE.GRAV * dt;
   }
   if (planeOn) planeStep(dt); else if (ug) ugStep(dt); else moveAndCollide(me, dt, MAP.boxes);
@@ -1351,7 +1411,7 @@ function updateMe(dt) {
   if (secretOn && locked && mouseDown && performance.now() >= secCd.mace) doMelee('mace');
   // shooting
   if (locked && switchT <= 0) {
-    const want = !secretOn && !planeOn && !digOn && mouseDown && (w.auto || !firedClick);
+    const want = !secretOn && !planeOn && !digOn && stunT <= 0 && mouseDown && (w.auto || !firedClick);
     if (want && fireCd <= 0 && !reloading && !(sprinting && false)) {
       if (ammo[slot] > 0) {
         doShoot(); ammo[slot]--; fireCd = 1 / w.rof; if (!w.auto) firedClick = true;
@@ -1408,7 +1468,7 @@ let lastSend = 0;
 function sendState(t) {
   if (!me.alive || t - lastSend < 33) return;
   lastSend = t;
-  send({ t: 'st', x: r3(me.x), y: r3(me.y), z: r3(me.z), yaw: r3(viewYaw()), pitch: r3(viewPitch()), w: slot, c: crouching ? 1 : 0, g: gliding ? 1 : 0, b: gliding && fws.length ? 1 : 0, pl: planeOn ? 1 : 0, ug: ug ? 1 : 0 });
+  send({ t: 'st', x: r3(me.x), y: r3(me.y), z: r3(me.z), yaw: r3(viewYaw()), pitch: r3(viewPitch()), w: slot, c: crouching ? 1 : 0, g: gliding ? 1 : 0, b: gliding && fws.length ? 1 : 0, pl: planeOn ? 1 : 0, ug: ug ? 1 : 0, fy: mageOn && flying ? 1 : 0 });
 }
 let last = performance.now(), fpsN = 0, fpsT = 0;
 function frame() {
@@ -1417,7 +1477,7 @@ function frame() {
   const dt = Math.min(0.05, (t - last) / 1000); last = t; time += dt;
   fpsN++; fpsT += dt; if (fpsT >= 1) { fps = fpsN; fpsN = 0; fpsT = 0; }
   if (me.alive) updateMe(dt); else { updateLobbyCam(dt); gliding = false; }
-  bombCd -= dt; nukeCd -= dt; updateNukeBalls(dt); updateDigFx(dt);
+  bombCd -= dt; nukeCd -= dt; updateNukeBalls(dt); updateDigFx(dt); updateMageFx(dt);
   if (!me.alive) ug = false;
   if (planeOn && planeHud) planeHud.textContent = '✈️ C BOMB' + (bombCd > 0 ? ' …' : '') + '   ·   F NUKE' + (nukeCd > 0 ? ' ' + Math.ceil(nukeCd) + 's' : ' READY') + '   ·   A/D turn  W/S speed';
   if (planeSelf && !me.alive) planeSelf.visible = false; else if (planeSelf) planeSelf.visible = planeOn;
