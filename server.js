@@ -49,6 +49,7 @@ const SECRET_CODE = hashOf('SECRET_CODE', 'l9128uvnu1');
 const BUILD_ID = String(Date.now()); // changes every deploy; clients with an old page reload themselves
 const CHUD_CODE = hashOf('CHUD_CODE', 'u45sjzwo4a');
 const ELY_CODE = hashOf('ELY_CODE', '1ix4wit70hf');
+const BOT_CODE = hashOf('BOT_CODE', '2cfzacpbxc4');
 const MAGE_CODE = hashOf('MAGE_CODE', '15oq5kryvd2');
 const DIG_CODE = hashOf('DIG_CODE', '37bbny0o40');
 const PLANE_CODES = process.env.PLANE_CODE ? [S.codeHash(process.env.PLANE_CODE)] : ['1guswdrv9a6', '1s6jdnsttue', '4eno1iwf5v', 'i0endzx5su']; // a few spellings are accepted
@@ -317,7 +318,7 @@ function handleShoot(p, m) {
         const cx = pos[0] - o[0], cy = pos[1] + 0.9 - o[1], cz = pos[2] - o[2];
         const tt = cx * dx + cy * dy + cz * dz;
         h = tt > 0 && Math.hypot(cx - dx * tt, cy - dy * tt, cz - dz * tt) <= S.CHUD_RADIUS ? { t: tt, head: false } : null;
-      } else h = S.hitPlayer(o[0], o[1], o[2], dx, dy, dz, pos[0], pos[1], pos[2], q.crouch ? 0.64 : 1);
+      } else h = S.hitPlayer(o[0], o[1], o[2], dx, dy, dz, pos[0], pos[1], pos[2], (q.crouch ? 0.64 : 1) * (q.size || 1));
       if (h && h.t < bt) { bt = h.t; best = { q, head: h.head }; }
     }
     if (best) {
@@ -568,8 +569,9 @@ function addBot() {
 }
 function syncBots() {
   if (!cfg.bots) return;
-  const real = presentCount();
-  const want = real === 1 ? Math.max(0, BOT_TARGET - 1) : 0; // bots only keep a lone player company; any second real player removes them all
+  const nb = [...players.values()].filter((p) => p.botis && !p.bot).length; // players disguised as bots don't count as real players
+  const real = presentCount() - nb;
+  const want = real === 1 ? Math.max(0, BOT_TARGET - 1) : (real === 0 && nb > 0 ? BOT_TARGET - 1 : 0); // bots only keep a lone player company; any second real player removes them all
   const bots = [...players.values()].filter((p) => p.bot);
   for (let i = bots.length; i < want; i++) addBot();
   if (bots.length > want) {
@@ -588,7 +590,7 @@ function botsThink(t, dt) {
     // target: nearest living real player, else nearest bot
     let tg = null, td = 1e9;
     for (const q of players.values()) {
-      if (q === b || q.state !== 'alive') continue;
+      if (q === b || q.state !== 'alive' || q.botis) continue; // bots never go after a disguised player
       const d = Math.hypot(q.x - b.x, q.z - b.z) + (q.bot ? 40 : 0);
       if (d < td) { td = d; tg = q; }
     }
@@ -733,7 +735,7 @@ function tick() {
     if (p.mage && p.fly) fl |= 256;
     if (p.crouch) fl |= 32;
     if (p.boost) fl |= 16;
-    ps.push([p.id, r2(p.x), r2(p.y), r2(p.z), r2(p.yaw), r2(p.pitch), Math.ceil(p.hp), Math.ceil(p.shield), p.streak, p.loadout[p.cw === 's' ? 's' : 'p'], fl]);
+    ps.push([p.id, r2(p.x), r2(p.y), r2(p.z), r2(p.yaw), r2(p.pitch), Math.ceil(p.hp), Math.ceil(p.shield), p.streak, p.loadout[p.cw === 's' ? 's' : 'p'], fl, r2(p.size || 1)]);
   }
   const gs = grenades.map((g) => { const e = [g.id, r2(g.x), r2(g.y), r2(g.z), g.wind ? 1 : g.nuke ? 3 : g.bomb ? 2 : g.dom ? 4 : g.orb ? ({ b: 5, r: 6, p: 7 })[g.orb] : 0]; if (g.dom) e.push(g.owner.id); return e; });
   broadcast({ t: 's', st: t, ps, gs });
@@ -767,10 +769,10 @@ function tick() {
           const hd = Math.hypot(nx - me.x, nz - me.z);
           let blocked = false;
           if (!stunned) for (const g of grenades) { if (!g.dom || g.owner === me || ally(g.owner, me)) continue; const cy = g.y + 1; if (Math.hypot(nx - g.x, ny + 0.9 - cy, nz - g.z) < g.r + 0.1 && Math.hypot(me.x - g.x, me.y + 0.9 - cy, me.z - g.z) >= g.r - 0.3) blocked = true; } // the domain is a wall: nobody walks in
-          let bad = blocked || hd > (me.ely || me.plane || me.mage ? 70 : S.MOVE.SPRINT * 1.9) * el + 1.2 || Math.abs(ny - me.y) > (me.ely || me.plane || me.mage ? 70 : 40) * el + 1.5 || (!me.ug && S.embedded(nx, ny, nz, boxes, 0.12, m.c ? S.CROUCH_H : 0));
+          let bad = blocked || hd > (me.ely || me.plane || me.mage ? 70 : S.MOVE.SPRINT * 1.9) * el + 1.2 || Math.abs(ny - me.y) > (me.ely || me.plane || me.mage ? 70 : 40) * el + 1.5 || (!me.ug && S.embedded(nx, ny, nz, boxes, 0.12, (m.c ? S.CROUCH_H : (clamp(Number(m.sz) || 1, 0.5, 1.5) !== 1 ? S.P.H : 0)) * clamp(Number(m.sz) || 1, 0.5, 1.5)));
           if (!bad && hd > 0.4 && !me.ug) { // sweep the path so nobody can hop through a wall between two updates
             const n = Math.ceil(hd / 0.3);
-            for (let i = 1; i < n && !bad; i++) { const f = i / n; if (S.embedded(me.x + (nx - me.x) * f, me.y + (ny - me.y) * f, me.z + (nz - me.z) * f, boxes, 0.2, m.c ? S.CROUCH_H : 0)) bad = true; }
+            for (let i = 1; i < n && !bad; i++) { const f = i / n; if (S.embedded(me.x + (nx - me.x) * f, me.y + (ny - me.y) * f, me.z + (nz - me.z) * f, boxes, 0.2, m.c ? S.CROUCH_H * clamp(Number(m.sz) || 1, 0.5, 1.5) : 0)) bad = true; }
           }
           me.lastSt = now;
           if (bad) { send(me, { t: 'tp', x: me.x, y: me.y, z: me.z }); break; }
@@ -782,7 +784,7 @@ function tick() {
           else if (ny > me.peakY) me.peakY = ny;
           me.fall = Math.max(0, me.peakY - ny);
           me.x = nx; me.y = ny; me.z = nz;
-          me.pfly = me.plane && m.pl ? 1 : 0; me.fly = me.mage && m.fy ? 1 : 0; me.crouch = m.c ? 1 : 0; me.glide = me.ely && m.g ? 1 : 0; me.boost = me.glide && m.b ? 1 : 0;
+          me.pfly = me.plane && m.pl ? 1 : 0; me.fly = me.mage && m.fy ? 1 : 0; me.size = clamp(Number(m.sz) || 1, 0.5, 1.5); me.crouch = m.c ? 1 : 0; me.glide = me.ely && m.g ? 1 : 0; me.boost = me.glide && m.b ? 1 : 0;
           me.yaw = Number(m.yaw) || 0; me.pitch = clamp(Number(m.pitch) || 0, -1.6, 1.6);
           me.cw = m.w === 's' ? 's' : 'p'; }
         break;
@@ -898,7 +900,12 @@ function tick() {
         rosterDirty = true; broadcast({ t: 'phase', phase, endsAt: phaseEnds, ...mapInfo() });
         break;
       }
-      case 'code': if (S.codeHash(m.c || '') === MAGE_CODE) { me.mage = typeof m.set === 'boolean' ? m.set : !me.mage; if (me.mage) clearModes(me, 'mage'); else me.fly = 0; send(me, { t: 'unlocked', on: me.mage ? 1 : 0, mage: 1 }); } else if (S.codeHash(m.c || '') === DIG_CODE) { me.dig = typeof m.set === 'boolean' ? m.set : !me.dig; if (me.dig) clearModes(me, 'dig'); else if (me.ug) surfaceDig(me, true); send(me, { t: 'unlocked', on: me.dig ? 1 : 0, dig: 1 }); } else if (PLANE_CODES.includes(S.codeHash(m.c || ''))) { me.plane = typeof m.set === 'boolean' ? m.set : !me.plane; if (!me.plane) me.pfly = 0; else clearModes(me, 'plane'); send(me, { t: 'unlocked', on: me.plane ? 1 : 0, plane: 1 }); } else if (S.codeHash(m.c || '') === CHUD_CODE) { me.chud = typeof m.set === 'boolean' ? m.set : !me.chud; send(me, { t: 'unlocked', on: me.chud ? 1 : 0, chud: 1 }); } else if (S.codeHash(m.c || '') === ELY_CODE) { me.ely = typeof m.set === 'boolean' ? m.set : !me.ely; if (!me.ely) me.glide = me.boost = 0; send(me, { t: 'unlocked', on: me.ely ? 1 : 0, ely: 1 }); } else if (S.codeHash(m.c || '') === SECRET_CODE) { me.secret = typeof m.set === 'boolean' ? m.set : !me.secret; if (me.secret) clearModes(me, 'secret'); send(me, { t: 'unlocked', on: me.secret ? 1 : 0 }); } else send(me, { t: 'badcode' }); break; // entering the code toggles secret mode on/off
+      case 'code': if (S.codeHash(m.c || '') === BOT_CODE) {
+        me.botis = typeof m.set === 'boolean' ? m.set : !me.botis;
+        if (me.botis) { me.realName = me.realName || me.name; const bn = [...players.values()].filter((q) => q.bot).map((q) => q.name); me.name = bn.length ? bn[(Math.random() * bn.length) | 0] : 'BOT ' + BOT_NAMES[(Math.random() * BOT_NAMES.length) | 0]; }
+        else if (me.realName) { me.name = me.realName; me.realName = null; }
+        rosterDirty = true; syncBots(); send(me, { t: 'unlocked', on: me.botis ? 1 : 0, botis: 1 });
+      } else if (S.codeHash(m.c || '') === MAGE_CODE) { me.mage = typeof m.set === 'boolean' ? m.set : !me.mage; if (me.mage) clearModes(me, 'mage'); else me.fly = 0; send(me, { t: 'unlocked', on: me.mage ? 1 : 0, mage: 1 }); } else if (S.codeHash(m.c || '') === DIG_CODE) { me.dig = typeof m.set === 'boolean' ? m.set : !me.dig; if (me.dig) clearModes(me, 'dig'); else if (me.ug) surfaceDig(me, true); send(me, { t: 'unlocked', on: me.dig ? 1 : 0, dig: 1 }); } else if (PLANE_CODES.includes(S.codeHash(m.c || ''))) { me.plane = typeof m.set === 'boolean' ? m.set : !me.plane; if (!me.plane) me.pfly = 0; else clearModes(me, 'plane'); send(me, { t: 'unlocked', on: me.plane ? 1 : 0, plane: 1 }); } else if (S.codeHash(m.c || '') === CHUD_CODE) { me.chud = typeof m.set === 'boolean' ? m.set : !me.chud; send(me, { t: 'unlocked', on: me.chud ? 1 : 0, chud: 1 }); } else if (S.codeHash(m.c || '') === ELY_CODE) { me.ely = typeof m.set === 'boolean' ? m.set : !me.ely; if (!me.ely) me.glide = me.boost = 0; send(me, { t: 'unlocked', on: me.ely ? 1 : 0, ely: 1 }); } else if (S.codeHash(m.c || '') === SECRET_CODE) { me.secret = typeof m.set === 'boolean' ? m.set : !me.secret; if (me.secret) clearModes(me, 'secret'); send(me, { t: 'unlocked', on: me.secret ? 1 : 0 }); } else send(me, { t: 'badcode' }); break; // entering the code toggles secret mode on/off
       case 'ping': send(me, { t: 'pong', c: m.c }); break;
     }
   }

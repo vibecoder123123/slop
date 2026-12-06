@@ -222,7 +222,7 @@ function updateRemotes(dt) {
     e.model.wings.visible = !!(e.fl & 8) && !(e.fl & 64);
     e.model.setPlane(!!(e.fl & 64));
     if (e.fl & 64) { const bk = Math.max(-0.7, Math.min(0.7, ((s.yaw - (e.pyaw === undefined ? s.yaw : e.pyaw)) * -6))); e.bank = (e.bank || 0) + (bk - (e.bank || 0)) * Math.min(1, dt * 6); e.pyaw = s.yaw; e.model.plane.rotation.set(-s.pitch, Math.PI, e.bank, 'YXZ'); }
-    e.model.group.scale.y = e.fl & 32 ? 0.64 : 1;
+    { const z = e.size || 1; e.model.group.scale.set(z, z * (e.fl & 32 ? 0.64 : 1), z); }
     if (e.fl & 16) { e.fwT = (e.fwT || 0) - dt; if (e.fwT <= 0) { e.fwT = 0.05; spawnBurst(s.x, s.y + 1.1, s.z, [0xffd23f, 0xff7a3d, 0xdddddd], 2, 2.5, 0.14); } }
     const info = roster.get(e.id);
     updateTag(e.tag, info ? info.name : '...', e.hp + e.sh * 0.0, e.streak, info && myTeam >= 0 && info.team >= 0 ? (info.team === myTeam ? '#5dff7a' : '#ff6b5a') : '#fff');
@@ -354,6 +354,7 @@ function connect() {
     if (save.planeCode && save.planeOn) send({ t: 'code', c: save.planeCode, set: true });
     if (save.digCode && save.digOn) send({ t: 'code', c: save.digCode, set: true });
     if (save.mageCode && save.mageOn) send({ t: 'code', c: save.mageCode, set: true });
+    if (save.botCode && save.botOn) send({ t: 'code', c: save.botCode, set: true });
   };
   ws.onmessage = (ev) => { let m; try { m = JSON.parse(ev.data); } catch { return; } onMsg(m); };
   const hostName = wsUrl().replace(/^wss?:\/\//, '').split('/')[0];
@@ -431,6 +432,14 @@ function onMsg(m) {
     case 'bombok': if (m.k === 'n') nukeCd = m.cd; else bombCd = m.cd; break;
     case 'unlocked':
       if (m.auto) { if (m.mage) setMage(false); else if (m.dig) setDig(false); else if (m.plane) setPlane(false); else setSecret(false); break; } // another mode took over: switch this one off quietly
+      if (m.botis) {
+        save.botOn = !!m.on; persist();
+        if (pendingCode) {
+          if (m.on) save.botCode = pendingCode; persist(); pendingCode = '';
+          notice(m.on ? '🤖 Disguise ON: bots leave you alone' : '🤖 Disguise OFF', m.on ? '#7CFC9A' : '#ffd23f');
+          $('codeMsg').textContent = m.on ? '✅ DISGUISE ON (enter code again to switch off)' : '🤖 Disguise OFF (enter code again to switch on)';
+        } break;
+      }
       if (m.mage) {
         setMage(!!m.on);
         if (pendingCode) {
@@ -476,7 +485,7 @@ function onMsg(m) {
         notice(m.on ? '🔓 Secret mode ON: Spear [V] · Mace [X] · Wind Charges [C]' : '🔫 Secret mode OFF: gun back', m.on ? '#7CFC9A' : '#ffd23f');
         $('codeMsg').textContent = m.on ? '✅ ON: V spear · X mace · C wind (enter code again to switch off)' : '🔫 OFF (enter code again to switch on)';
       } break;
-    case 'badcode': if (pendingCode) { pendingCode = ''; $('codeMsg').textContent = '❌ Wrong code'; sfx.deny(); } else { save.code = ''; save.secretOn = false; save.elyCode = ''; save.elyOn = false; save.chudCode = ''; save.chudOn = false; save.planeCode = ''; save.planeOn = false; save.digCode = ''; save.digOn = false; save.mageCode = ''; save.mageOn = false; persist(); } break;
+    case 'badcode': if (pendingCode) { pendingCode = ''; $('codeMsg').textContent = '❌ Wrong code'; sfx.deny(); } else { save.code = ''; save.secretOn = false; save.elyCode = ''; save.elyOn = false; save.chudCode = ''; save.chudOn = false; save.planeCode = ''; save.planeOn = false; save.digCode = ''; save.digOn = false; save.mageCode = ''; save.mageOn = false; save.botCode = ''; save.botOn = false; persist(); } break;
     case 'kb': me.vx += m.vx; me.vz += m.vz; me.vy = m.vy; me.onGround = false; kbT = 0.7; break;
     case 'wburst': onWindBurst(m); break;
     case 'teamSet': myTeam = m.team; renderTeams(); break;
@@ -507,7 +516,7 @@ function onSnapshot(m) {
     const e = ensureRemote(id);
     e.snaps.push({ t: m.st, x: a[1], y: a[2], z: a[3], yaw: a[4], pitch: a[5] });
     if (e.snaps.length > 12) e.snaps.shift();
-    e.hp = a[6]; e.sh = a[7]; e.streak = a[8]; e.wid = a[9]; e.fl = a[10];
+    e.hp = a[6]; e.sh = a[7]; e.streak = a[8]; e.wid = a[9]; e.fl = a[10]; e.size = a[11] || 1;
   }
   for (const id of [...remotes.keys()]) if (!seen.has(id)) removeRemote(id, true);
   const gseen = new Set();
@@ -714,6 +723,33 @@ function ugStep(dt) { // moving through the dirt: no walls, just the arena edge
   if (dashT > 0) { dashT -= dt; vx = dashDir[0] * 17; vz = dashDir[1] * 17; }
   else { let wx = -Math.sin(me.yaw) * fw + Math.cos(me.yaw) * st, wz = -Math.cos(me.yaw) * fw - Math.sin(me.yaw) * st; const l = Math.hypot(wx, wz); if (l > 1) { wx /= l; wz /= l; } vx = wx * 9; vz = wz * 9; }
   me.vx = vx; me.vz = vz; me.vy = 0; me.x += vx * dt; me.z += vz * dt; me.y = -2.5; me.onGround = false;
+}
+let mySize = Math.min(1.5, Math.max(0.5, Number(save.size) || 1));
+function setSize(v) {
+  if (!(v >= 0.5 && v <= 1.5)) { notice('/size needs a number from 0.5 to 1.5 (1 = normal)', '#ffd23f'); return; }
+  if (v > mySize && me.alive && embedded(me.x, me.y, me.z, MAP.boxes, 0.05, P.H * v)) { notice('No room to grow here', '#ffd23f'); sfx.deny(); return; }
+  mySize = Math.round(v * 100) / 100; save.size = mySize; persist(); notice('Size set to ' + mySize + (mySize === 1 ? ' (normal)' : ''), '#7CFC9A');
+}
+let cmdBox = null;
+function openCmd() {
+  if (!cmdBox) {
+    cmdBox = document.createElement('input'); cmdBox.type = 'text'; cmdBox.maxLength = 40; cmdBox.autocomplete = 'off';
+    cmdBox.style.cssText = 'position:fixed;left:50%;bottom:120px;transform:translateX(-50%);width:320px;padding:8px 12px;font:700 16px system-ui,sans-serif;background:rgba(0,0,0,.8);color:#fff;border:2px solid #7CFC9A;border-radius:8px;z-index:80;display:none;outline:none';
+    document.body.appendChild(cmdBox);
+    cmdBox.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.code === 'Escape') { cmdBox.style.display = 'none'; cmdBox.blur(); }
+      else if (e.code === 'Enter' || e.code === 'NumpadEnter') {
+        const t = cmdBox.value.trim(); cmdBox.style.display = 'none'; cmdBox.blur(); cmdBox.value = '';
+        const mm = /^\/size\s+(-?[0-9]*\.?[0-9]+)$/i.exec(t);
+        if (mm) setSize(parseFloat(mm[1])); else if (/^\/size/i.test(t)) notice('Use /size 0.8 (0.5 to 1.5, 1 = normal)', '#ffd23f');
+        try { const r = canvas.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch {}
+      }
+    });
+  }
+  keys.KeyW = keys.KeyA = keys.KeyS = keys.KeyD = false; mouseDown = false;
+  if (document.pointerLockElement) document.exitPointerLock();
+  cmdBox.style.display = 'block'; cmdBox.value = '/size '; cmdBox.focus();
 }
 let voteOpts = null, voteC = [0, 0, 0], myVote = -1, voteEl = null;
 function renderVote() {
@@ -1266,6 +1302,7 @@ document.addEventListener('keyup', capsToggle);
 document.addEventListener('keydown', (e) => {
   capsToggle(e);
   if (e.target && e.target.tagName === 'INPUT') { if (e.code === 'Enter') startGame(); return; }
+  if ((e.code === 'Slash' || e.key === '/') && me.alive && locked && !e.repeat) { e.preventDefault(); openCmd(); return; }
   keys[e.code] = true;
   if (e.code === 'Tab') { e.preventDefault(); if (started) { $('scoreboard').classList.remove('hidden'); rosterShown = -1; refreshBoards(); } }
   if (e.code === 'KeyM') { notice(toggleMute() ? 'Muted' : 'Sound on'); }
@@ -1318,7 +1355,7 @@ function useItem(i) {
   itemEnd[i] = now + it.cd * 1000; itemTotal[i] = it.cd;
   if (id === 'radar') radarUntil = now + it.dur * 1000;
   if (id === 'grenade') { kick = 0.6; }
-  send({ t: 'item', i, o: [r3(me.x), r3(me.y + P.EYE), r3(me.z)], d: [r3(_f.x), r3(_f.y), r3(_f.z)] });
+  send({ t: 'item', i, o: [r3(me.x), r3(me.y + P.EYE * mySize), r3(me.z)], d: [r3(_f.x), r3(_f.y), r3(_f.z)] });
   protUntil = 0;
 }
 
@@ -1337,7 +1374,7 @@ function updateGrenadePreview() {
   grenLine.visible = grenMark.visible = show;
   if (!show) return;
   viewBasis();
-  const pts = grenadePath(me.x, me.y + P.EYE, me.z, _f.x, _f.y, _f.z, MAP.boxes, ITEMS.grenade.fuse);
+  const pts = grenadePath(me.x, me.y + P.EYE * mySize, me.z, _f.x, _f.y, _f.z, MAP.boxes, ITEMS.grenade.fuse);
   const pos = grenLine.geometry.attributes.position, n = Math.min(pts.length, 60);
   const ry = me.yaw, rx = Math.cos(ry) * 0.35, rz = -Math.sin(ry) * 0.35; // draw the line out of your hand so it isn't edge-on to the camera
   for (let i = 0; i < n; i++) { const k = 1 - i / Math.max(1, n - 1); pos.setXYZ(i, pts[i][0] + rx * k, pts[i][1] - 0.3 * k, pts[i][2] + rz * k); }
@@ -1358,7 +1395,7 @@ function doShoot() {
     _d.copy(_f).addScaledVector(_r, Math.cos(ph) * a).addScaledVector(_u, Math.sin(ph) * a).normalize();
     dirs.push([r3(_d.x), r3(_d.y), r3(_d.z)]);
   }
-  const ox = me.x, oy = me.y + P.EYE, oz = me.z;
+  const ox = me.x, oy = me.y + P.EYE * mySize, oz = me.z;
   send({ t: 'shoot', s: slot, ts: Math.round(estNow() - INTERP), o: [r3(ox), r3(oy), r3(oz)], d: dirs });
   protUntil = 0;
   // local effects
@@ -1392,8 +1429,8 @@ function updateMe(dt) {
   if (stunT > 0) { stunT -= dt; fw = 0; st = 0; me.vx = 0; me.vz = 0; dashT = 0; }
   const wantCrouch = !!(keys.KeyV && !secretOn && !digOn || keys.KeyZ) && locked && !gliding && !planeOn && !ug && !(mageOn && flying); // V crouches (when the spear isn't on V); Z always does
   // stand up only if there's room above (so you can crouch under low gaps and stay low until clear)
-  crouching = wantCrouch || (crouching && me.h && embedded(me.x, me.y, me.z, MAP.boxes, 0.05, 0));
-  me.h = crouching ? CROUCH_H : 0; crouchK += ((crouching ? 1 : 0) - crouchK) * Math.min(1, dt * 12);
+  crouching = wantCrouch || (crouching && embedded(me.x, me.y, me.z, MAP.boxes, 0.05, P.H * mySize));
+  me.h = crouching ? CROUCH_H * mySize : (mySize !== 1 ? P.H * mySize : 0); crouchK += ((crouching ? 1 : 0) - crouchK) * Math.min(1, dt * 12);
   sprinting = !!keys.ShiftLeft && fw > 0 && adsT < 0.3 && locked && !crouching;
   const adren = me.fl & 2 ? ITEMS.adrenaline.speed : 1;
   const speed = (sprinting ? MOVE.SPRINT : MOVE.WALK) * w.speed * (tier ? tier.speed : 1) * adren * (1 - adsT * 0.3) * (crouching ? 0.45 : 1) * (mageOn && flying ? 1.5 : 1);
@@ -1467,7 +1504,7 @@ function updateMe(dt) {
     camera.lookAt(px + fx * 12, py + fy * 12, pz + fz * 12);
     if (planeSelf) { planeSelf.position.set(px, py, pz); planeSelf.rotation.set(-me.pitch, me.yaw + Math.PI, planeBank, 'YXZ'); }
   } else {
-  camera.position.set(me.x + sx, me.y + P.EYE - crouchK * (P.EYE - CROUCH_EYE) + bob + sx, me.z);
+  camera.position.set(me.x + sx, me.y + (P.EYE - crouchK * (P.EYE - CROUCH_EYE)) * mySize + bob + sx, me.z);
   camera.rotation.set(viewPitch() + sx * 0.5, viewYaw(), 0);
   }
   const baseFov = 80 + (sprinting ? 5 : 0) + (me.fl & 2 ? 6 : 0) + (gliding ? Math.min(14, Math.hypot(me.vx, me.vy, me.vz) * 0.9) : 0);
@@ -1501,7 +1538,7 @@ let lastSend = 0;
 function sendState(t) {
   if (!me.alive || t - lastSend < 33) return;
   lastSend = t;
-  send({ t: 'st', x: r3(me.x), y: r3(me.y), z: r3(me.z), yaw: r3(viewYaw()), pitch: r3(viewPitch()), w: slot, c: crouching ? 1 : 0, g: gliding ? 1 : 0, b: gliding && fws.length ? 1 : 0, pl: planeOn ? 1 : 0, ug: ug ? 1 : 0, fy: mageOn && flying ? 1 : 0 });
+  send({ t: 'st', x: r3(me.x), y: r3(me.y), z: r3(me.z), yaw: r3(viewYaw()), pitch: r3(viewPitch()), w: slot, c: crouching ? 1 : 0, g: gliding ? 1 : 0, b: gliding && fws.length ? 1 : 0, pl: planeOn ? 1 : 0, ug: ug ? 1 : 0, fy: mageOn && flying ? 1 : 0, sz: mySize });
 }
 let last = performance.now(), fpsN = 0, fpsT = 0;
 function frame() {
