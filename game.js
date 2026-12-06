@@ -1430,8 +1430,8 @@ function updateMe(dt) {
   if (stunT > 0) { stunT -= dt; fw = 0; st = 0; me.vx = 0; me.vz = 0; dashT = 0; }
   const wantCrouch = !!(keys.KeyV && !secretOn && !digOn || keys.KeyZ) && locked && !gliding && !planeOn && !ug && !(mageOn && flying); // V crouches (when the spear isn't on V); Z always does
   // stand up only if there's room above (so you can crouch under low gaps and stay low until clear)
-  crouching = wantCrouch || (crouching && embedded(me.x, me.y, me.z, MAP.boxes, 0.05, P.H * mySize));
-  me.h = crouching ? CROUCH_H * mySize : (mySize !== 1 ? P.H * mySize : 0); crouchK += ((crouching ? 1 : 0) - crouchK) * Math.min(1, dt * 12);
+  crouching = wantCrouch || (crouching && embedded(me.x, me.y, me.z, MAP.boxes, 0.05, P.H * mySize, P.HALF * Math.min(1, mySize)));
+  me.hw = P.HALF * Math.min(1, mySize); me.h = crouching ? CROUCH_H * mySize : (mySize !== 1 ? P.H * mySize : 0); crouchK += ((crouching ? 1 : 0) - crouchK) * Math.min(1, dt * 12);
   sprinting = !!keys.ShiftLeft && fw > 0 && adsT < 0.3 && locked && !crouching;
   const adren = me.fl & 2 ? ITEMS.adrenaline.speed : 1;
   const speed = (sprinting ? MOVE.SPRINT : MOVE.WALK) * w.speed * (tier ? tier.speed : 1) * adren * (1 - adsT * 0.3) * (crouching ? 0.45 : 1) * (mageOn && flying ? 1.5 : 1);

@@ -153,7 +153,13 @@ function genZiggurat() {
   const rnd = mulberry32(1337), B = builder();
   const PAL = [0xc4281c, 0x0d69ac, 0xf5cd30, 0x4b974b, 0xda8541, 0xa3a2a5, 0x6b327c, 0x1b2a34];
   B.shell(0xd7d9de, 0x5aa84a);
-  B.add(0, 0, 0, 18, 2, 18, 0xf5cd30); B.add(0, 2, 0, 12, 2, 12, 0xda8541); B.add(0, 4, 0, 6, 2, 6, 0xc4281c);
+  // the base tier is hollow: a secret crawl maze under a roof, and a thin slit into it on the front and back faces
+  B.add(0, 0.55, 0, 18, 1.45, 18, 0xf5cd30);
+  { const put = (x, z, w, d, y, h, c) => B.add(x, y, z, w, h, d, c), f = 0xf5cd30;
+    for (const [cx, w, d, cz] of [[-6.75, 4.5, 18, 0], [6.75, 4.5, 18, 0]]) put(cx, cz, w, d, 0, 0.55, f);
+    put(-0.6, -6.75, 7.8, 4.5, 0, 0.55, f); put(4.1, -6.75, 0.8, 4.5, 0, 0.55, f); put(-0.6, 6.75, 7.8, 4.5, 0, 0.55, f); put(4.1, 6.75, 0.8, 4.5, 0, 0.55, f);
+    crawlMaze(put, 0, 0, 0, f, 0); }
+  B.add(0, 2, 0, 12, 2, 12, 0xda8541); B.add(0, 4, 0, 6, 2, 6, 0xc4281c);
   for (const [nx, nz] of [[0, 1], [0, -1], [1, 0], [-1, 0]]) B.stairs(0, 0, nx, nz, 9, 4, 5, 0.5, 1, 0, 0xa3a2a5);
   for (const [nx, nz] of [[1, 0], [-1, 0]]) B.stairs(0, 0, nx, nz, 6, 4, 4, 0.5, 0.75, 2, 0xa3a2a5);
   for (const [nx, nz] of [[0, 1], [0, -1]]) B.stairs(0, 0, nx, nz, 3, 4, 3, 0.5, 0.75, 4, 0xa3a2a5);
@@ -165,7 +171,9 @@ function genZiggurat() {
   });
   B.mirror4(q.concat(rocks));
   for (const s of [32, -32]) { B.add(s, 0, 0, 2, 4, 12, 0x1b2a34); B.add(0, 0, s, 12, 4, 2, 0x1b2a34); }
-  return B.finish(0, { sky: 0x8fd3ff, fog: [70, 190], hemi: [0xffffff, 0x7a9a68, 1.7], sun: [0xfff4d6, 2.0], ground: 0x5aa84a, clouds: true });
+  const zmap = B.finish(0, { sky: 0x8fd3ff, fog: [70, 190], hemi: [0xffffff, 0x7a9a68, 1.7], sun: [0xfff4d6, 2.0], ground: 0x5aa84a, clouds: true });
+  zmap.crawl = [{ x: 0, z: 0, rot: 0 }];
+  return zmap;
 }
 
 // ---- 1: Canyon Run (desert canyon, two plateaus, central mesa with bridges)
@@ -439,39 +447,49 @@ function genMeadow() {
 const GEN = [genZiggurat, genCanyon, genWarehouse, genFortress, genRooftops, genPit, genCourtyard, genYard, genNeonBox, genMeadow];
 const _maps = {};
 
-// secret crawlspaces: solid-looking blocks with a thin dark slit under them. Only a player shrunk with /size (about 0.27 or less) fits through
-// the 0.55 high gap, and inside is a little maze of low corridors. They sit by the arena edge on every map and blend in with the outer wall.
+// secret crawlspaces: solid-looking blocks with a thin dark slit under them. Only a player shrunk with /size (about 0.3 or less, for the 0.55 high
+// gap and 0.4 wide slits) fits, and inside is a little maze of low corridors. They sit around every map and blend in with the outer wall.
 const CRAWL_H = 0.55;
+const _rot = (rot, u, v) => (rot === 0 ? [u, v] : rot === 1 ? [-v, u] : rot === 2 ? [-u, -v] : [v, -u]);
+// put(cx, cz, w, d, y, h, color): adds one box. Builds the 9x9 maze centred on (cx,cz); roofTop 0 = no roof (the caller supplies it)
+function crawlMaze(put, cx, cz, rot, wc, roofTop) {
+  const add = (u, v, w, d, y, h, c) => { const [x, z] = _rot(rot, u, v); const sw = rot % 2 ? d : w, sd = rot % 2 ? w : d; put(cx + x, cz + z, sw, sd, y, h, c); };
+  if (roofTop) add(0, 0, 9, 9, CRAWL_H, roofTop - CRAWL_H, wc);
+  const wl = (u0, u1, v) => { if (u1 - u0 > 0.05) add((u0 + u1) / 2, v, u1 - u0, 0.5, 0, CRAWL_H, wc); };
+  // perimeter: a narrow slit (0.4 wide) at the front to get in and one at the back to get out
+  wl(-4.5, 3.3, -4.25); wl(3.7, 4.5, -4.25); wl(-4.5, 3.3, 4.25); wl(3.7, 4.5, 4.25);
+  add(-4.25, 0, 0.5, 9, 0, CRAWL_H, wc); add(4.25, 0, 0.5, 9, 0, CRAWL_H, wc);
+  // dividers with alternating gaps make a snaking corridor, plus a very narrow mouse hole in the middle of each one as a shortcut
+  [[-2.25, -3.5], [-0.25, 3.5], [1.75, -3.5]].forEach(([v, g]) => {
+    const pieces = g > 0 ? [[-4.5, -0.2], [0.2, g - 0.7]] : [[g + 0.7, -0.2], [0.2, 4.5]];
+    for (const [u0, u1] of pieces) wl(u0, u1, v);
+    wl(g > 0 ? g + 0.7 : -4.5, g > 0 ? 4.5 : g - 0.7, v);
+  });
+}
 function addCrawl(map, index) {
   const wallC = (map.boxes.find((b) => !b.g && !b.ceil && b.miny === 0 && b.maxx - b.minx > 90) || { c: 0x777777 }).c;
-  const cands = [[41, 41], [-41, -41], [-41, 41], [41, -41], [41, 0], [-41, 0], [0, 41], [0, -41], [41, 21], [-41, -21], [21, -41], [-21, 41], [41, -21], [-41, 21], [21, 41], [-21, -41], [41, 10], [-41, -10], [10, 41], [-10, -41], [41, 31], [-41, -31], [31, 41], [-31, -41], [26, 0], [-26, 0], [0, 18], [0, -18], [26, 14], [-26, -14], [14, 26], [-14, -26], [-26, 14], [26, -14], [30, 30], [-30, -30], [30, -30], [-30, 30], [0, 0], [0, 22], [0, -22], [22, 0], [-22, 0]];
-  const used = [];
-  const tr = (rot, u, v) => (rot === 0 ? [u, v] : rot === 1 ? [-v, u] : rot === 2 ? [-u, -v] : [v, -u]);
+  const rnd = mulberry32(index * 131 + 7), cands = [];
+  for (const x of [-41, -31, -21, -10, 0, 10, 21, 31, 41]) for (const z of [-41, -31, -21, -10, 0, 10, 21, 31, 41]) cands.push([x, z]);
+  for (let i = cands.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [cands[i], cands[j]] = [cands[j], cands[i]]; }
+  const used = (map.crawl = map.crawl || []);
   const free = (cx, cz, rot) => {
-    for (const u of used) if (Math.abs(u[0] - cx) < 11 && Math.abs(u[1] - cz) < 11) return false;
-    for (const v of [-5, -6, 5, 6]) for (const w of [-0.6, 0, 0.6]) { const [dx, dz] = tr(rot, 3.5 + w, v); if (embedded(cx + dx, 0, cz + dz, map.boxes, 0.05, 0.36)) return false; } // the slit must open onto free ground at both ends
+    for (const u of used) if (Math.abs(u.x - cx) < 11 && Math.abs(u.z - cz) < 11) return false;
+    for (const v of [-5, -6, 5, 6]) for (const w of [-0.6, 0, 0.6]) { const [dx, dz] = _rot(rot, 3.5 + w, v); if (embedded(cx + dx, 0, cz + dz, map.boxes, 0.05, 0.36, 0.05)) return false; } // the slit must open onto free ground at both ends
     const x0 = cx - 4.7, x1 = cx + 4.7, z0 = cz - 4.7, z1 = cz + 4.7;
     for (const b of map.boxes) { if (b.g || b.ceil || b.miny > 3.5 || b.maxy < 0.3) continue; if (x1 > b.minx && x0 < b.maxx && z1 > b.minz && z0 < b.maxz) return false; }
     for (const h of map.holes || []) if (x1 > h.minx && x0 < h.maxx && z1 > h.minz && z0 < h.maxz) return false;
     return true;
   };
-  for (let k = 0; k < cands.length && used.length < 3; k++) { const c = cands[(k + index * 3) % cands.length]; if (free(c[0], c[1], (used.length + index) % 4)) used.push(c); }
-  map.crawl = used.map((c, n) => ({ x: c[0], z: c[1], rot: (n + index) % 4 }));
-  used.forEach(([cx, cz], n) => {
-    const rot = (n + index) % 4, add = (u, v, w, d, y, h, c) => {
-      let x, z, W = w, D = d;
-      if (rot === 0) { x = u; z = v; } else if (rot === 1) { x = -v; z = u; W = d; D = w; } else if (rot === 2) { x = -u; z = -v; } else { x = v; z = -u; W = d; D = w; }
-      map.boxes.push({ minx: cx + x - W / 2, maxx: cx + x + W / 2, miny: y, maxy: y + h, minz: cz + z - D / 2, maxz: cz + z + D / 2, c, g: 0, ceil: 0 });
-    };
-    add(0, 0, 9, 9, CRAWL_H, 3 - CRAWL_H, wallC); // the roof block
-    const wc = wallC, wl = (u0, u1, v) => { if (u1 - u0 > 0.05) add((u0 + u1) / 2, v, u1 - u0, 0.5, 0, CRAWL_H, wc); };
-    // perimeter: entrance gap at the front (u 2.9..4.1) and exit gap at the back
-    wl(-4.5, 2.9, -4.25); wl(4.1, 4.5, -4.25); wl(-4.5, 2.9, 4.25); wl(4.1, 4.5, 4.25);
-    add(-4.25, 0, 0.5, 9, 0, CRAWL_H, wc); add(4.25, 0, 0.5, 9, 0, CRAWL_H, wc);
-    // dividers with alternating gaps -> a snaking corridor
-    [[-2.25, -3.5], [-0.25, 3.5], [1.75, -3.5]].forEach(([v, g]) => { wl(-4.5, g - 0.7, v); wl(g + 0.7, 4.5, v); });
-  });
-  map.spawns = map.spawns.filter((sp) => !used.some(([cx, cz]) => Math.abs(sp.x - cx) < 6.5 && Math.abs(sp.z - cz) < 6.5));
+  const put = (x, z, w, d, y, h, c) => map.boxes.push({ minx: x - w / 2, maxx: x + w / 2, miny: y, maxy: y + h, minz: z - d / 2, maxz: z + d / 2, c, g: 0, ceil: 0 });
+  const want = 5 - used.length;
+  let made = 0;
+  for (const [cx, cz] of cands) {
+    if (made >= want) break;
+    const rot = Math.floor(rnd() * 4);
+    if (!free(cx, cz, rot)) continue;
+    crawlMaze(put, cx, cz, rot, wallC, 3); used.push({ x: cx, z: cz, rot }); made++;
+  }
+  map.spawns = map.spawns.filter((sp) => !used.some((u) => Math.abs(sp.x - u.x) < 6.5 && Math.abs(sp.z - u.z) < 6.5));
 }
 // true when a point is inside one of the map's bushes (walk-through cover you can hide in)
 export function inBush(map, x, y, z) {
@@ -497,8 +515,8 @@ export function getMap(i = 0) {
 // ---------------------------------------------------------------- physics
 const EPS = 1e-4;
 function overlap(p, b) {
-  return p.x + P.HALF > b.minx + EPS && p.x - P.HALF < b.maxx - EPS &&
-         p.z + P.HALF > b.minz + EPS && p.z - P.HALF < b.maxz - EPS &&
+  return p.x + (p.hw || P.HALF) > b.minx + EPS && p.x - (p.hw || P.HALF) < b.maxx - EPS &&
+         p.z + (p.hw || P.HALF) > b.minz + EPS && p.z - (p.hw || P.HALF) < b.maxz - EPS &&
          p.y + (p.h || P.H) > b.miny + EPS && p.y < b.maxy - EPS;
 }
 function blockedAt(x, y, z, boxes) {
@@ -511,7 +529,7 @@ function blockedAt(x, y, z, boxes) {
 function supported(p, boxes) {
   if (p.vy > 0) return false;
   for (const b of boxes) {
-    if (p.x + P.HALF > b.minx + EPS && p.x - P.HALF < b.maxx - EPS && p.z + P.HALF > b.minz + EPS && p.z - P.HALF < b.maxz - EPS &&
+    if (p.x + (p.hw || P.HALF) > b.minx + EPS && p.x - (p.hw || P.HALF) < b.maxx - EPS && p.z + (p.hw || P.HALF) > b.minz + EPS && p.z - (p.hw || P.HALF) < b.maxz - EPS &&
         p.y >= b.maxy - 0.03 && p.y <= b.maxy + 0.03) return true;
   }
   return false;
@@ -524,8 +542,8 @@ function moveStep(p, dt, boxes) {
       if (!overlap(p, b)) continue;
       const rise = b.maxy - p.y;
       if (p.onGround && rise > 0 && rise <= MOVE.STEP && !blockedAt(p.x, b.maxy + 0.001, p.z, boxes)) { p.y = b.maxy; continue; }
-      if (ax === 0) { p.x = p.x < (b.minx + b.maxx) / 2 ? b.minx - P.HALF : b.maxx + P.HALF; p.vx = 0; }
-      else { p.z = p.z < (b.minz + b.maxz) / 2 ? b.minz - P.HALF : b.maxz + P.HALF; p.vz = 0; }
+      if (ax === 0) { p.x = p.x < (b.minx + b.maxx) / 2 ? b.minx - (p.hw || P.HALF) : b.maxx + (p.hw || P.HALF); p.vx = 0; }
+      else { p.z = p.z < (b.minz + b.maxz) / 2 ? b.minz - (p.hw || P.HALF) : b.maxz + (p.hw || P.HALF); p.vz = 0; }
     }
   }
   p.y += p.vy * dt;
@@ -543,13 +561,13 @@ function depenetrate(p, boxes) {
     let moved = false;
     for (const b of boxes) {
       if (!overlap(p, b)) continue;
-      const px = Math.min(p.x + P.HALF - b.minx, b.maxx - (p.x - P.HALF));
-      const pz = Math.min(p.z + P.HALF - b.minz, b.maxz - (p.z - P.HALF));
+      const px = Math.min(p.x + (p.hw || P.HALF) - b.minx, b.maxx - (p.x - (p.hw || P.HALF)));
+      const pz = Math.min(p.z + (p.hw || P.HALF) - b.minz, b.maxz - (p.z - (p.hw || P.HALF)));
       const pyUp = b.maxy - p.y, pyDn = p.y + (p.h || P.H) - b.miny;
       const py = Math.min(pyUp, pyDn);
       if (py <= px && py <= pz) { if (pyUp <= pyDn) { p.y = b.maxy; p.onGround = true; } else p.y = b.miny - (p.h || P.H); p.vy = 0; }
-      else if (px <= pz) { p.x = p.x < (b.minx + b.maxx) / 2 ? b.minx - P.HALF : b.maxx + P.HALF; p.vx = 0; }
-      else { p.z = p.z < (b.minz + b.maxz) / 2 ? b.minz - P.HALF : b.maxz + P.HALF; p.vz = 0; }
+      else if (px <= pz) { p.x = p.x < (b.minx + b.maxx) / 2 ? b.minx - (p.hw || P.HALF) : b.maxx + (p.hw || P.HALF); p.vx = 0; }
+      else { p.z = p.z < (b.minz + b.maxz) / 2 ? b.minz - (p.hw || P.HALF) : b.maxz + (p.hw || P.HALF); p.vz = 0; }
       moved = true;
     }
     if (!moved) break;
@@ -563,10 +581,11 @@ export function moveAndCollide(p, dt, boxes) {
   if (!p.onGround && supported(p, boxes)) p.onGround = true;
 }
 // server-side: is a claimed position inside solid geometry (beyond rounding)?
-export function embedded(x, y, z, boxes, tol = 0.12, h = 0) {
+export function embedded(x, y, z, boxes, tol = 0.12, h = 0, hw = 0) {
+  const W = hw || P.HALF;
   for (const b of boxes) {
     if (b.g) continue;
-    if (x + P.HALF - tol > b.minx && x - P.HALF + tol < b.maxx && z + P.HALF - tol > b.minz && z - P.HALF + tol < b.maxz && y + (h || P.H) - tol > b.miny && y + tol < b.maxy) return true;
+    if (x + W - tol > b.minx && x - W + tol < b.maxx && z + W - tol > b.minz && z - W + tol < b.maxz && y + (h || P.H) - tol > b.miny && y + tol < b.maxy) return true;
   }
   return false;
 }
