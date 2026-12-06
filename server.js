@@ -57,7 +57,8 @@ let MAP = S.getMap(mapIndex);
 let boxes = MAP.boxes;
 let spawns = MAP.spawns;
 const nextMapIndex = () => cfg.maps[(cfg.maps.indexOf(mapIndex) + 1) % cfg.maps.length];
-const mapInfo = () => ({ map: mapIndex, next: nextMapIndex(), have: realCount(), need: cfg.need, mode: cfg.mode });
+let fullAt = 0, hostId = 0; // the room host (first real player in); only the host can move players between teams
+const mapInfo = () => ({ map: mapIndex, next: nextMapIndex(), have: realCount(), need: cfg.need, mode: cfg.mode, host: hostId });
 const ally = (a, b) => !!cfg.teams && a.team >= 0 && a.team === b.team;
 let winLabel = '';
 const players = new Map();
@@ -591,7 +592,14 @@ function tick() {
   }
   if (cfg.need > 1) { // duel rooms wait for a full lobby, and drop back to waiting if someone leaves
     const n = realCount();
-    if (phase === 'wait') { if (n >= cfg.need) startRound(false); else { phaseEnds = t + cfg.roundMs; return sendWaitRoster(t); } }
+    if (phase === 'wait') {
+      if (n >= cfg.need) { // full: short countdown so the host can rearrange teams (longer in private rooms)
+        if (!fullAt) { fullAt = t; phaseEnds = t + (roomKey.includes(':pub') ? 4000 : 15000); broadcast({ t: 'phase', phase, endsAt: phaseEnds, ...mapInfo() }); }
+        if (t >= phaseEnds) { fullAt = 0; startRound(false); }
+        return sendWaitRoster(t);
+      }
+      fullAt = 0; phaseEnds = t + cfg.roundMs; return sendWaitRoster(t);
+    }
     else if (n < cfg.need) { toWait(); return; }
   }
   if (t >= phaseEnds) { if (phase === 'active') endRound(); else startRound(); }
@@ -626,6 +634,7 @@ function tick() {
   function join(ws, m) {
     const me = newPlayer(ws, m.name, m.loadout); me.lastMsg = Date.now();
     if (cfg.teams) { let c0 = 0, c1 = 0; for (const q of players.values()) { if (q === me) continue; if (q.team === 0) c0++; else if (q.team === 1) c1++; } me.team = c0 <= c1 ? 0 : 1; }
+    if (!players.get(hostId) || players.get(hostId).bot) hostId = me.id;
     syncBots();
     send(me, { t: 'welcome', build: BUILD_ID, id: me.id, st: Date.now(), phase, endsAt: phaseEnds, ...mapInfo(), team: me.team, target: cfg.target || 0, room: roomKey, roster: rosterList() });
     if (cfg.need > 1) broadcast({ t: 'phase', phase, endsAt: phaseEnds, ...mapInfo() }, me);
@@ -667,12 +676,23 @@ function tick() {
       case 'item': handleItem(me, m); break;
       case 'melee': handleMelee(me, m); break;
       case 'wind': handleWind(me, m); break;
+      case 'team': { // host moves a player to the other team (swaps with someone if that team is full)
+        if (!cfg.teams || me.id !== hostId || (phase !== 'wait' && phase !== 'break')) break;
+        const q = players.get(m.id | 0); if (!q || q.bot) break;
+        const nt = m.team === 1 ? 1 : 0; if (q.team === nt) break;
+        const cap = cfg.need / 2, there = [...players.values()].filter((x) => x.team === nt);
+        if (there.length >= cap) { const sw = there[there.length - 1]; sw.team = q.team; send(sw, { t: 'teamSet', team: sw.team }); }
+        q.team = nt; send(q, { t: 'teamSet', team: nt });
+        rosterDirty = true; broadcast({ t: 'phase', phase, endsAt: phaseEnds, ...mapInfo() });
+        break;
+      }
       case 'code': if (String(m.c || '').trim().toLowerCase() === CHUD_CODE) { me.chud = typeof m.set === 'boolean' ? m.set : !me.chud; send(me, { t: 'unlocked', on: me.chud ? 1 : 0, chud: 1 }); } else if (String(m.c || '').trim().toLowerCase() === ELY_CODE) { me.ely = typeof m.set === 'boolean' ? m.set : !me.ely; if (!me.ely) me.glide = me.boost = 0; send(me, { t: 'unlocked', on: me.ely ? 1 : 0, ely: 1 }); } else if (String(m.c || '').trim().toLowerCase() === SECRET_CODE) { me.secret = typeof m.set === 'boolean' ? m.set : !me.secret; send(me, { t: 'unlocked', on: me.secret ? 1 : 0 }); } else send(me, { t: 'badcode' }); break; // entering the code toggles secret mode on/off
       case 'ping': send(me, { t: 'pong', c: m.c }); break;
     }
   }
   function leave(me) {
     players.delete(me.id); broadcast({ t: 'leave', id: me.id }); rosterDirty = true; syncBots();
+    if (hostId === me.id) { const nx = [...players.values()].find((q) => !q.bot); hostId = nx ? nx.id : 0; }
     if (cfg.need > 1) broadcast({ t: 'phase', phase, endsAt: phaseEnds, ...mapInfo() });
   }
   return { key: roomKey, cfg, players, tick, syncBots, realCount, join, onMsg, leave };

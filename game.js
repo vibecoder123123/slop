@@ -126,7 +126,7 @@ let ws = null, connected = false, myId = 0, reconnectTimer = 0, reconnectDelay =
 let clockOffset = Date.now() - performance.now();
 const estNow = () => performance.now() + clockOffset;
 let phase = 'active', phaseEnds = Date.now() + 300000;
-let roomKey = '', gameMode = 'ffa', needN = 1, haveN = 1, myTeam = -1;
+let hostId = 0, roomKey = '', gameMode = 'ffa', needN = 1, haveN = 1, myTeam = -1;
 const roster = new Map(); // id -> {name,kills,deaths,streak,alive}
 let rosterVersion = 0;
 let respawnAt = 0;
@@ -355,7 +355,7 @@ function onMsg(m) {
       if (m.build) { const sb = sessionStorage.getItem('bk.build'); if (sb && sb !== m.build) { sessionStorage.setItem('bk.build', m.build); location.reload(); return; } sessionStorage.setItem('bk.build', m.build); }
       connected = true; myId = m.id;
       clockOffset = m.st - performance.now();
-      phase = m.phase; phaseEnds = m.endsAt; gameMode = m.mode || 'ffa'; needN = m.need || 1; haveN = m.have || 1; myTeam = m.team != null ? m.team : -1; roomKey = m.room || ''; updateModeBar();
+      phase = m.phase; phaseEnds = m.endsAt; gameMode = m.mode || 'ffa'; needN = m.need || 1; haveN = m.have || 1; myTeam = m.team != null ? m.team : -1; hostId = m.host || 0; roomKey = m.room || ''; updateModeBar();
       if (m.next != null) nextIdx = m.next;
       if (m.map != null && m.map !== mapIdx) loadMap(m.map);
       setRoster(m.roster);
@@ -366,7 +366,7 @@ function onMsg(m) {
     case 's': onSnapshot(m); break;
     case 'roster': setRoster(m.r); break;
     case 'phase':
-      phase = m.phase; phaseEnds = m.endsAt; if (m.need) { needN = m.need; haveN = m.have; }
+      phase = m.phase; phaseEnds = m.endsAt; if (m.need) { needN = m.need; haveN = m.have; } if (m.host != null) hostId = m.host; renderTeams();
       if (m.next != null) nextIdx = m.next;
       if (m.map != null && m.map !== mapIdx) loadMap(m.map);
       if (phase === 'active') { lastResult = null; renderLastResult(); respawnAt = 0; }
@@ -406,6 +406,7 @@ function onMsg(m) {
     case 'badcode': if (pendingCode) { pendingCode = ''; $('codeMsg').textContent = '❌ Wrong code'; sfx.deny(); } else { save.code = ''; save.secretOn = false; save.elyCode = ''; save.elyOn = false; save.chudCode = ''; save.chudOn = false; persist(); } break;
     case 'kb': me.vx += m.vx; me.vz += m.vz; me.vy = m.vy; me.onGround = false; kbT = 0.7; break;
     case 'wburst': onWindBurst(m); break;
+    case 'teamSet': myTeam = m.team; renderTeams(); break;
     case 'swing': if (m.id !== myId && m.sm) sfx.boom(); break;
     case 'itemok': sfx.item(); if (m.id === 'medkit') notice('+45 HP', '#4cd964'); break;
     case 'roundEnd': onRoundEnd(m); break;
@@ -419,7 +420,8 @@ function onMsg(m) {
 function setRoster(list) {
   roster.clear();
   for (const r of list) roster.set(r[0], { name: r[1], kills: r[2], deaths: r[3], streak: r[4], alive: r[5], team: r[6] != null ? r[6] : -1 });
-  rosterVersion++;
+  const mine = roster.get(myId); if (mine && mine.team >= 0) myTeam = mine.team;
+  rosterVersion++; renderTeams();
 }
 function onSnapshot(m) {
   const sample = m.st - performance.now();
@@ -963,7 +965,7 @@ setInterval(() => {
   else if (phase !== 'active') { btn.textContent = 'NEXT: ' + MAP_NAMES[nextIdx].toUpperCase() + ' IN ' + Math.ceil(Math.max(0, phaseEnds - t) / 1000) + 's'; btn.disabled = true; }
   else if (t < respawnAt) { btn.textContent = 'RESPAWN IN ' + Math.ceil((respawnAt - t) / 1000) + 's'; btn.disabled = true; }
   else { btn.textContent = 'DEPLOY'; btn.disabled = false; }
-  $('lbTimer').textContent = phase === 'wait' ? 'WAITING FOR ' + (needN - haveN) + ' MORE' : phase === 'active' ? 'ROUND ENDS IN ' + fmtTime(phaseEnds - t) : 'NEW ROUND IN ' + fmtTime(phaseEnds - t);
+  $('lbTimer').textContent = phase === 'wait' ? (haveN >= needN ? 'STARTING IN ' + fmtTime(phaseEnds - t) : 'WAITING FOR ' + (needN - haveN) + ' MORE') : phase === 'active' ? 'ROUND ENDS IN ' + fmtTime(phaseEnds - t) : 'NEW ROUND IN ' + fmtTime(phaseEnds - t);
   $('lbCoins').textContent = '🪙 ' + save.coins;
   refreshBoards();
 }, 200);
@@ -1232,6 +1234,27 @@ for (const [id, k] of [['xhSize', 'size'], ['xhGap', 'gap'], ['xhThick', 'thick'
 for (const [id, k] of [['xhOutline', 'outline'], ['xhDot', 'dot'], ['xhT', 'tstyle']])
   $(id).addEventListener('change', (e) => { save.crosshair[k] = e.target.checked; persist(); applyCrosshair(); });
 $('xhReset').addEventListener('click', () => { save.crosshair = defXh(); persist(); syncXhUi(); applyCrosshair(); });
+function renderTeams() {
+  const box = $('teamBox'); if (!box) return;
+  if (gameMode === 'ffa') { box.classList.add('hidden'); return; }
+  box.classList.remove('hidden');
+  const isHost = hostId === myId, canMove = isHost && (phase === 'wait' || phase === 'break');
+  box.innerHTML = '<h2>TEAMS' + (isHost ? ' (you are host 👑)' : '') + '</h2>';
+  const cols = document.createElement('div'); cols.className = 'tcols';
+  [0, 1].forEach((tm) => {
+    const c = document.createElement('div'); c.className = 'tcol t' + tm;
+    c.innerHTML = '<b>' + (tm === 0 ? 'TEAM A' : 'TEAM B') + '</b>';
+    for (const [id, r] of roster) if (r.team === tm) {
+      const row = document.createElement('div'); row.className = 'trow';
+      row.textContent = (id === hostId ? '👑 ' : '') + r.name + (id === myId ? ' (you)' : '');
+      if (canMove) { const b = document.createElement('button'); b.textContent = tm === 0 ? '→' : '←'; b.title = 'Move to the other team'; b.onclick = () => send({ t: 'team', id, team: tm === 0 ? 1 : 0 }); row.appendChild(b); }
+      c.appendChild(row);
+    }
+    cols.appendChild(c);
+  });
+  box.appendChild(cols);
+  if (!isHost) { const n = document.createElement('div'); n.className = 'tnote'; n.textContent = 'Only the host can move players between teams.'; box.appendChild(n); }
+}
 function updateModeBar() {
   for (const [id, mode] of [['modeFfa', 'ffa'], ['mode1', 'd1'], ['mode2', 'd2']]) { const b = $(id); if (b) b.classList.toggle('on', (save.mode || 'ffa') === mode); }
   const r = $('roomIn'); if (r && document.activeElement !== r) r.value = save.room || '';

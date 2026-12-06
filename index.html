@@ -124,6 +124,14 @@ td.n,th.n{text-align:right}
 #modeBar{display:flex;gap:8px;align-items:center}
 #modeBar .btn{font-size:16px;padding:8px 14px;opacity:.6}
 #modeBar .btn.on{opacity:1;outline:3px solid #ffd23f}
+#teamBox{margin-top:14px}
+#teamBox h2{font-size:16px;margin:0 0 6px}
+.tcols{display:flex;gap:10px}
+.tcol{flex:1;background:rgba(255,255,255,.06);border-radius:8px;padding:8px;min-height:60px}
+.tcol.t0{border-top:3px solid #4aa3ff}.tcol.t1{border-top:3px solid #ff6b5a}
+.trow{display:flex;justify-content:space-between;align-items:center;font-size:14px;padding:3px 0}
+.trow button{background:#ffd23f;border:0;border-radius:5px;font-weight:bold;cursor:pointer;padding:1px 8px}
+.tnote{font-size:12px;opacity:.7;margin-top:6px}
 #roomLbl{font-size:14px;color:#ffd23f;background:rgba(0,0,0,.5);padding:4px 10px;border-radius:6px;letter-spacing:1px}
 #roomNew{font-size:14px!important;padding:8px 10px!important;opacity:1!important}
 #roomIn{width:150px;font-size:14px;padding:8px;border-radius:8px;border:3px solid #000;text-transform:uppercase}
@@ -222,6 +230,7 @@ td.n,th.n{text-align:right}
       <h2>LEADERBOARD</h2>
       <table><thead><tr><th>PLAYER</th><th class="n">K</th><th class="n">D</th><th class="n">STREAK</th></tr></thead><tbody id="lbBody"></tbody></table>
       <div id="lastResult"></div>
+      <div id="teamBox" class="hidden"></div>
     </div>
   </div>
   <div class="lbBottom">
