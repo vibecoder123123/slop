@@ -363,15 +363,23 @@ function genMeadow() {
     if (placed.some(([px, pz]) => Math.hypot(px - x, pz - z) < 7)) continue;
     placed.push([x, z]); list.push(...bush(x, z));
   }
-  B.mirror4(list);
+  const bushes = []; // bushes are walk-through leaf volumes: you can stand inside and hide
+  for (const sx of [1, -1]) for (const sz of [1, -1]) for (const b of list) bushes.push({ minx: b[0] * sx - b[3] / 2, maxx: b[0] * sx + b[3] / 2, minz: b[2] * sz - b[5] / 2, maxz: b[2] * sz + b[5] / 2, maxy: b[4], c: b[6] });
   // a few trees: trunk + a raised leafy top you can walk under
   const trees = [[-24, -10], [24, 10], [-10, 26], [10, -26]];
   for (const [x, z] of trees) { B.add(x, 0, z, 1.6, 6, 1.6, 0x6b4423); B.add(x, 6, z, 7, 2, 7, 0x2f7d32); B.add(x, 8, z, 4, 1.4, 4, 0x3b9a3f); }
   for (const [x, z, w, d] of [[-34, 0, 2, 12], [34, 0, 2, 12], [0, -34, 12, 2], [0, 34, 12, 2]]) B.add(x, 0, z, w, 1.8, d, 0x8d8f94); // low stone walls
-  return B.finish(9, { sky: 0x8fd0f5, fog: [60, 170], hemi: [0xffffff, 0x6aa84f, 1.8], sun: [0xfff3d6, 2.0], ground: 0x6aa84f, clouds: true });
+  const map = B.finish(9, { sky: 0x8fd0f5, fog: [60, 170], hemi: [0xffffff, 0x6aa84f, 1.8], sun: [0xfff3d6, 2.0], ground: 0x6aa84f, clouds: true });
+  map.bushes = bushes; return map;
 }
 const GEN = [genZiggurat, genCanyon, genWarehouse, genFortress, genRooftops, genPit, genCourtyard, genYard, genNeonBox, genMeadow];
 const _maps = {};
+// true when a point is inside one of the map's bushes (walk-through cover you can hide in)
+export function inBush(map, x, y, z) {
+  if (!map || !map.bushes) return false;
+  for (const b of map.bushes) if (x > b.minx && x < b.maxx && z > b.minz && z < b.maxz && y < b.maxy) return true;
+  return false;
+}
 // the pit: a sealed room far under every map where dug-down players fight 1v1
 export const PIT = { x: 0, z: 0, y: -40, half: 5, h: 10 };
 function pitBoxes() {

@@ -281,6 +281,7 @@ function rewind(q, ts) {
 
 function handleShoot(p, m) {
   if (Date.now() < (p.stunUntil || 0)) return;
+  p.revealUntil = Date.now() + 1500; // shooting gives your bush away for a moment
   if (p.state !== 'alive' || phase !== 'active' || p.secret || (p.plane && p.pfly)) return; // secret mode = no gun, melee only; planes only drop bombs
   const key = m.s === 's' ? 's' : 'p';
   const wid = p.chud ? 'chud' : p.loadout[key];
@@ -727,6 +728,7 @@ function tick() {
     if (p.pfly) fl |= 64;
     if (p.ug) fl |= 128;
     if (p.mage) fl |= 512;
+    if (t > (p.revealUntil || 0) && S.inBush(MAP, p.x, p.y, p.z)) fl |= 2048; // hidden in a bush
     if (t < (p.infUntil || 0)) fl |= 1024;
     if (p.mage && p.fly) fl |= 256;
     if (p.crouch) fl |= 32;

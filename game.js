@@ -1,6 +1,6 @@
 // game.js — Block Kills client
 import * as THREE from '/three/three.module.min.js';
-import { WEAPONS, ITEMS, TIERS, tierFor, P, MOVE, ARENA, MAX_HP, PRIMARIES, SECONDARIES, getMap, getLighting, MAP_NAMES, moveAndCollide, rayWorld, sanitizeLoadout, ELY, elytraTick, CHUD_GUN, grenadePath, codeHash, CROUCH_H, CROUCH_EYE, embedded, PIT } from '/shared.js';
+import { WEAPONS, ITEMS, TIERS, tierFor, P, MOVE, ARENA, MAX_HP, PRIMARIES, SECONDARIES, getMap, getLighting, MAP_NAMES, moveAndCollide, rayWorld, sanitizeLoadout, ELY, elytraTick, CHUD_GUN, grenadePath, codeHash, CROUCH_H, CROUCH_EYE, embedded, PIT, inBush } from '/shared.js';
 import { initAudio, sfx, toggleMute } from '/audio.js';
 import { makePlayerModel, makeGunModel, makeTag, updateTag, lambert, makePlane } from '/models.js';
 
@@ -94,6 +94,11 @@ function loadMap(i) {
     glow(x, y + 0.45, z, c, 5, 0.2);
   }
   { const pl = new THREE.PointLight(0xffd9a0, 2.2, 0, 1.6); pl.position.set(PIT.x, PIT.y + 7, PIT.z); lightGroup.add(pl); } // lights the pit room
+  for (const b of MAP.bushes || []) { // bushes: leafy, walk-through, see-through from inside
+    const w = b.maxx - b.minx, d = b.maxz - b.minz, h = b.maxy;
+    const m = new THREE.Mesh(BOXGEO, new THREE.MeshLambertMaterial({ color: b.c, transparent: true, opacity: 0.88, side: THREE.DoubleSide }));
+    m.scale.set(w, h, d); m.position.set((b.minx + b.maxx) / 2, h / 2, (b.minz + b.maxz) / 2); m.castShadow = true; m.receiveShadow = true; worldGroup.add(m);
+  }
   for (const b of MAP.boxes) {
     const w = b.maxx - b.minx, h = b.maxy - b.miny, d = b.maxz - b.minz;
     let mat;
@@ -222,8 +227,8 @@ function updateRemotes(dt) {
     const info = roster.get(e.id);
     updateTag(e.tag, info ? info.name : '...', e.hp + e.sh * 0.0, e.streak, info && myTeam >= 0 && info.team >= 0 ? (info.team === myTeam ? '#5dff7a' : '#ff6b5a') : '#fff');
     const dist = Math.hypot(s.x - me.x, s.z - me.z);
-    e.tag.sprite.visible = dist < 70 && !(radar && false) && !(e.fl & 128);
-    e.model.group.visible = !(e.fl & 128);
+    e.tag.sprite.visible = dist < 70 && !(radar && false) && !(e.fl & 128) && !(e.fl & 2048);
+    e.model.group.visible = !(e.fl & 128) && (!(e.fl & 2048) || dist < 5); // someone hiding in a bush only shows when you're right next to them
     e.model.setMage(!!(e.fl & 512)); e.model.inf.visible = !!(e.fl & 1024); if (e.fl & 1024) e.model.inf.rotation.y += dt;
     if (e.fl & 512) { e.model.mageOrbs.rotation.y += dt * (e.fl & 256 ? 5 : 2.2); e.model.mageG.position.y = (e.fl & 256) ? 0.15 + Math.sin(time * 3) * 0.08 : 0; if ((e.fl & 256) && Math.random() < dt * 25) spawnBurst(s.x, s.y + 0.4, s.z, [0xb36bff, 0x5ec8ff, 0xffffff], 2, 1.4, 0.14); }
     digMarker(e, !!(e.fl & 128), s.x, s.z, dt);
@@ -733,7 +738,7 @@ function renderVote() {
   voteEl.appendChild(row);
 }
 let mageOn = false, flying = false, stunT = 0, blinkCd = 0, shockCd = 0, domCd = 0, mageHud = null;
-const rings = [];
+const rings = []; let bushHud = null;
 function addRing(x, y, z, maxR, color, dur) {
   const m = new THREE.Mesh(new THREE.RingGeometry(0.85, 1, 40), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false }));
   m.rotation.x = -Math.PI / 2; m.position.set(x, y, z); scene.add(m); rings.push({ m, t: 0, maxR, dur });
@@ -756,6 +761,7 @@ function updateMageFx(dt) {
     const u = gm.userData; u.t += dt; const k = Math.min(1, u.t / 0.7), e = 1 - Math.pow(1 - k, 3);
     gm.scale.setScalar(Math.max(0.02, e)); u.pts.rotation.y += dt * 0.25; u.edge.rotation.y -= dt * 0.12; u.edge.material.opacity = 0.25 + Math.sin(u.t * 3) * 0.1;
   }
+  { const hid = me.alive && !ug && inBush(MAP, me.x, me.y, me.z); if (!bushHud) { bushHud = document.createElement('div'); bushHud.textContent = '🌿 HIDDEN'; bushHud.style.cssText = 'position:fixed;left:50%;top:150px;transform:translateX(-50%);padding:4px 12px;background:rgba(20,70,30,.7);color:#bfffc4;font:700 14px system-ui,sans-serif;border-radius:8px;z-index:20;display:none'; document.body.appendChild(bushHud); } bushHud.style.display = hid ? 'block' : 'none'; }
   blinkCd -= dt; shockCd -= dt; domCd -= dt; infCd -= dt; orbCd.b -= dt; orbCd.r -= dt; orbCd.p -= dt;
   if (mageOn && mageHud) mageHud.innerHTML = '🔮 C BLINK · F FLY' + (flying ? ' ON' : '') + ' · X SHOCK · G DOMAIN<br>T <span style="color:#4db8ff">PULL</span> · Y <span style="color:#ff6b7a">PUSH</span> · U <span style="color:#d9a6ff">PURPLE</span> · H INFINITY';
 }
