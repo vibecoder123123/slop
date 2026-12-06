@@ -349,7 +349,7 @@ export function getLighting(i) { return LIGHTING[((i % LIGHTING.length) + LIGHTI
 const GEN = [genZiggurat, genCanyon, genWarehouse, genFortress, genRooftops, genPit, genCourtyard, genYard, genNeonBox];
 const _maps = {};
 // the pit: a sealed room far under every map where dug-down players fight 1v1
-export const PIT = { x: 0, z: 0, y: -40, half: 9, h: 10 };
+export const PIT = { x: 0, z: 0, y: -40, half: 5, h: 10 };
 function pitBoxes() {
   const { x, z, y, half: hf, h } = PIT, c = 0x5b4129, mk = (minx, maxx, miny, maxy, minz, maxz) => ({ minx, maxx, miny, maxy, minz, maxz, c, g: 0, ceil: 0, pit: 1 });
   return [mk(x - hf - 1, x + hf + 1, y - 1, y, z - hf - 1, z + hf + 1), mk(x - hf - 1, x + hf + 1, y + h, y + h + 1, z - hf - 1, z + hf + 1),

@@ -606,8 +606,8 @@ function surfaceDig(p, forced) {
   if (!vs.length) return;
   pit = { owner: p, victims: vs, until: t + 25000, ret: { x: p.x, z: p.z } };
   const place = (q, x, z, owner) => { q.pit = 1; q.x = x; q.y = S.PIT.y; q.z = z; q.peakY = q.y; q.fall = 0; q.protUntil = 0; q.lastSt = Date.now(); send(q, { t: 'pit', on: 1, x, y: q.y, z, owner: owner ? 1 : 0 }); };
-  place(p, S.PIT.x - 6, S.PIT.z, true);
-  vs.forEach((q, i) => place(q, S.PIT.x + 6, S.PIT.z + (i - (vs.length - 1) / 2) * 3, false));
+  place(p, S.PIT.x - 3, S.PIT.z, true);
+  vs.forEach((q, i) => place(q, S.PIT.x + 3, S.PIT.z + (i - (vs.length - 1) / 2) * 3, false));
 }
 function endPit() {
   if (!pit) return;
@@ -754,7 +754,7 @@ function tick() {
           if (S.rayWorld(boxes, ox, oy, oz, cx / dd, cy / dd, cz / dd, dd - 0.3) >= 0 && S.rayWorld(boxes, ox, oy, oz, cx / dh, hy / dh, cz / dh, dh - 0.3) >= 0) continue;
           const hpv = q.hp + (q.shield || 0); if (hpv < bd) { bd = hpv; best = q; } // weakest target in reach
         }
-        if (best) damage(best, me, 75, false, 'sword');
+        if (best) damage(best, me, 100, false, 'sword');
         break;
       }
       case 'wind': handleWind(me, m); break;

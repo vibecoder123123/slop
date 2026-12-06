@@ -655,7 +655,7 @@ function updateDigFx(dt) {
   const self = ug && me.alive;
   digRing.visible = self; digHump.visible = self;
   if (self) { digRing.position.set(me.x, 0.08, me.z); digRing.rotation.y += dt * 0.5; digHump.position.set(me.x, 0.3, me.z); digTrailT -= dt; if (digTrailT <= 0 && Math.hypot(me.vx, me.vz) > 1) { digTrailT = 0.07; addMound(me.x, me.z); } }
-  if (digOn && digHud) digHud.textContent = '⛏️ V ' + (ug ? 'SURFACE & PULL' : 'DIG') + '   ·   F DASH' + (dashCd > 0 ? ' …' : '') + '   ·   CLICK SLASH (75)';
+  if (digOn && digHud) digHud.textContent = '⛏️ V ' + (ug ? 'SURFACE & PULL' : 'DIG') + '   ·   F DASH' + (dashCd > 0 ? ' …' : '') + '   ·   CLICK SLASH (100)';
   if (digOn && me.alive && locked && !ug && mouseDown && swordCd <= 0 && phase === 'active') doSword();
 }
 function digMarker(e, on, x, z, dt) {
