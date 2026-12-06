@@ -372,6 +372,13 @@ function bombBlast(g) {
     if (q.state !== 'alive' || q === g.owner) continue;
     const d = Math.hypot(q.x - g.x, q.y + 0.9 - g.y, q.z - g.z);
     if (d >= R) continue;
+    if (nuke) { // survivable: far from the blast, or behind a lot of solid cover
+      if (d > 55) continue;
+      let solid = 0; const sy = Math.max(0.5, g.y), n = Math.max(2, Math.ceil(d / 0.5));
+      for (let i = 1; i < n; i++) { const f = i / n, x = g.x + (q.x - g.x) * f, y = sy + (q.y + 0.9 - sy) * f, z = g.z + (q.z - g.z) * f;
+        for (const b of boxes) if (x > b.minx && x < b.maxx && y > b.miny && y < b.maxy && z > b.minz && z < b.maxz) { solid += d / n; break; } }
+      if (solid >= 5) continue;
+    }
     if (!nuke && d > 0.4 && S.rayWorld(boxes, g.x, Math.max(0.3, g.y), g.z, (q.x - g.x) / d, (q.y + 0.9 - Math.max(0.3, g.y)) / d, (q.z - g.z) / d, d - 0.2) >= 0) continue; // bombs are blocked by cover, the nuke is not
     damage(q, g.owner, nuke ? D : D * (1 - d / R), false, nuke ? 'nuke' : 'bomb');
   }
