@@ -452,7 +452,7 @@ function explode(g) {
       const hit = S.rayWorld(boxes, g.x, g.y, g.z, (cx - g.x) / d, (cy - g.y) / d, (cz - g.z) / d, d - 0.2);
       if (hit >= 0) continue;
     }
-    damage(q, g.owner, it.dmg * (1 - d / it.radius), false, 'grenade');
+    damage(q, g.owner, it.dmg, false, 'grenade');
   }
 }
 
