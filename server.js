@@ -49,6 +49,7 @@ const SECRET_CODE = hashOf('SECRET_CODE', 'l9128uvnu1');
 const BUILD_ID = String(Date.now()); // changes every deploy; clients with an old page reload themselves
 const CHUD_CODE = hashOf('CHUD_CODE', 'u45sjzwo4a');
 const ELY_CODE = hashOf('ELY_CODE', '1ix4wit70hf');
+const DIG_CODE = hashOf('DIG_CODE', '37bbny0o40');
 const PLANE_CODES = process.env.PLANE_CODE ? [S.codeHash(process.env.PLANE_CODE)] : ['1guswdrv9a6', '1s6jdnsttue', '4eno1iwf5v', 'i0endzx5su']; // a few spellings are accepted
 
 function send(p, obj) {
@@ -178,7 +179,7 @@ function deploy(p, loadout) {
   p.yaw = Math.atan2(p.x, p.z); p.pitch = 0;
   p.state = 'alive'; p.hp = S.MAX_HP; p.shield = 0; p.shieldExp = 0; p.deployed = true;
   p.peakY = 0; p.fall = 0; p.cw = 'p'; p.itemCd = [0, 0]; p.adrenUntil = 0; p.protUntil = t + S.SPAWN_PROTECT_MS; p.hist = [];
-  p.lastShot = { p: 0, s: 0 };
+  p.lastShot = { p: 0, s: 0 }; p.ug = 0; p.pit = 0; p.digCd = 0;
   send(p, { t: 'spawn', x: r2(p.x), y: r2(p.y), z: r2(p.z), yaw: p.yaw, prot: S.SPAWN_PROTECT_MS });
   rosterDirty = true;
 }
@@ -188,6 +189,7 @@ function damage(v, a, dmg, hs, wid) {
   const t = Date.now();
   if (v.state !== 'alive' || t < v.protUntil) return;
   if (v.secret && (t < (v.airUntil || 0) || (v.fall || 0) > 1 || t < (v.landAt || 0) + 500)) return; // mace users are immune the whole time they are airborne (rising or falling, bots and players alike) and for a moment after landing
+  if (v.ug) return; // underground = untouchable
   if (a !== v && ally(a, v)) return; // no friendly fire
   if (v.plane && v.pfly && a !== v) { dmg = 9999; v.shield = 0; } // a plane dies to any single hit
   if (a.bot) dmg *= 0.6; // bots hit softer than players (shotguns especially were brutal at point blank)
@@ -208,7 +210,7 @@ function damage(v, a, dmg, hs, wid) {
 
 function kill(v, a, wid, hs) {
   const t = Date.now();
-  v.state = 'lobby'; v.deaths++;
+  v.state = 'lobby'; v.deaths++; v.ug = 0;
   const lost = v.streak;
   v.streak = 0; v.hp = 0; v.shield = 0;
   v.respawnAt = t + S.RESPAWN_MS;
@@ -281,7 +283,7 @@ function handleShoot(p, m) {
   if (Math.hypot(o[0] - p.x, o[1] - (p.y + S.P.EYE), o[2] - p.z) > 3) return;
   const ts = clamp(Number(m.ts) || t, t - 600, t);
   const dirs = m.d.slice(0, w.pellets);
-  const targets = [...players.values()].filter((q) => q !== p && q.state === 'alive' && !ally(p, q));
+  const targets = [...players.values()].filter((q) => q !== p && q.state === 'alive' && !q.ug && !!q.pit === !!p.pit && !ally(p, q));
   const agg = new Map();
   const fx = [];
   for (const d of dirs) {
@@ -592,8 +594,36 @@ function botsThink(t, dt) {
 }
 
 // ------------------------------------------------------------------ tick
+let pit = null; // one dug-out 1v1 pit per room at a time
+function surfaceDig(p, forced) {
+  const t = Date.now();
+  if (S.embedded(p.x, 0, p.z, boxes, 0.1, 0)) { if (!forced) send(p, { t: 'digno', why: 'room' }); return; } // can't come up inside a wall
+  p.ug = 0; p.y = 0; p.peakY = 0; p.fall = 0; p.digCd = t + 6000; p.protUntil = 0;
+  send(p, { t: 'dug', ug: 0, x: r2(p.x), z: r2(p.z) });
+  if (pit || p.state !== 'alive') return;
+  const R = 7, vs = [...players.values()].filter((q) => q !== p && q.state === 'alive' && !q.ug && !q.pit && !ally(p, q) && Math.hypot(q.x - p.x, q.z - p.z) <= R && q.y < 3);
+  if (!vs.length) return;
+  pit = { owner: p, victims: vs, until: t + 25000, ret: { x: p.x, z: p.z } };
+  const place = (q, x, z, owner) => { q.pit = 1; q.x = x; q.y = S.PIT.y; q.z = z; q.peakY = q.y; q.fall = 0; q.protUntil = 0; q.lastSt = Date.now(); send(q, { t: 'pit', on: 1, x, y: q.y, z, owner: owner ? 1 : 0 }); };
+  place(p, S.PIT.x - 6, S.PIT.z, true);
+  vs.forEach((q, i) => place(q, S.PIT.x + 6, S.PIT.z + (i - (vs.length - 1) / 2) * 3, false));
+}
+function endPit() {
+  if (!pit) return;
+  const all = [pit.owner, ...pit.victims], r = pit.ret, t = Date.now();
+  all.forEach((q, i) => {
+    if (!q.pit) return; q.pit = 0;
+    if (q.state !== 'alive') return;
+    const a = (i / all.length) * Math.PI * 2, x = r.x + Math.cos(a) * 2.2, z = r.z + Math.sin(a) * 2.2;
+    q.x = S.embedded(x, 0, z, boxes, 0.1, 0) ? r.x : x; q.y = 0; q.z = S.embedded(x, 0, z, boxes, 0.1, 0) ? r.z : z; q.peakY = 0; q.fall = 0; q.lastSt = t; q.protUntil = t + 1200;
+    send(q, { t: 'pit', on: 0, x: q.x, y: 0, z: q.z });
+  });
+  pit = null;
+}
 function tick() {
   const t = Date.now();
+  for (const q of players.values()) if (q.ug && t - q.ugAt > 15000) surfaceDig(q, true); // you can't stay under forever
+  if (pit) { const live = pit.victims.some((q) => q.state === 'alive' && q.pit); if (pit.ended || pit.owner.state !== 'alive' || !pit.owner.pit || !live || t > pit.until || phase !== 'active') endPit(); }
   const dt = 1 / S.TICK_HZ;
   if (players.size === 0) {
     // nobody here: hold a fresh full round so the first arrival never joins a half-spent clock
@@ -634,6 +664,7 @@ function tick() {
     if (t < p.protUntil) fl |= 4;
     if (p.glide) fl |= 8;
     if (p.pfly) fl |= 64;
+    if (p.ug) fl |= 128;
     if (p.crouch) fl |= 32;
     if (p.boost) fl |= 16;
     ps.push([p.id, r2(p.x), r2(p.y), r2(p.z), r2(p.yaw), r2(p.pitch), Math.ceil(p.hp), Math.ceil(p.shield), p.streak, p.loadout[p.cw === 's' ? 's' : 'p'], fl]);
@@ -662,12 +693,12 @@ function tick() {
         if (me.state !== 'alive') break;
         { const x = Number(m.x), y = Number(m.y), z = Number(m.z);
           if (![x, y, z].every(Number.isFinite)) break;
-          const nx = clamp(x, -S.ARENA, S.ARENA), ny = clamp(y, -2, 40), nz = clamp(z, -S.ARENA, S.ARENA);
+          const nx = clamp(x, -S.ARENA, S.ARENA), ny = clamp(y, me.pit ? -60 : -3, 40), nz = clamp(z, -S.ARENA, S.ARENA);
           const now = Date.now();
           const el = Math.min(1, Math.max(0.03, (now - (me.lastSt || now)) / 1000));
           const hd = Math.hypot(nx - me.x, nz - me.z);
-          let bad = hd > (me.ely || me.plane ? 70 : S.MOVE.SPRINT * 1.9) * el + 1.2 || Math.abs(ny - me.y) > (me.ely || me.plane ? 70 : 40) * el + 1.5 || S.embedded(nx, ny, nz, boxes, 0.12, m.c ? S.CROUCH_H : 0);
-          if (!bad && hd > 0.4) { // sweep the path so nobody can hop through a wall between two updates
+          let bad = hd > (me.ely || me.plane ? 70 : S.MOVE.SPRINT * 1.9) * el + 1.2 || Math.abs(ny - me.y) > (me.ely || me.plane ? 70 : 40) * el + 1.5 || (!me.ug && S.embedded(nx, ny, nz, boxes, 0.12, m.c ? S.CROUCH_H : 0));
+          if (!bad && hd > 0.4 && !me.ug) { // sweep the path so nobody can hop through a wall between two updates
             const n = Math.ceil(hd / 0.3);
             for (let i = 1; i < n && !bad; i++) { const f = i / n; if (S.embedded(me.x + (nx - me.x) * f, me.y + (ny - me.y) * f, me.z + (nz - me.z) * f, boxes, 0.2, m.c ? S.CROUCH_H : 0)) bad = true; }
           }
@@ -699,6 +730,31 @@ function tick() {
         break;
       }
       case 'melee': handleMelee(me, m); break;
+      case 'dig': { // dig sword: V goes underground / comes back up (and pulls nearby players into the pit)
+        if (!me.dig || me.state !== 'alive' || phase !== 'active' || me.pit) break;
+        const t = Date.now();
+        if (!me.ug) {
+          if (t < (me.digCd || 0)) { send(me, { t: 'digno', why: 'cd' }); break; }
+          me.ug = 1; me.ugAt = t; me.protUntil = 0; me.y = -2.5; send(me, { t: 'dug', ug: 1 });
+        } else surfaceDig(me, false);
+        break;
+      }
+      case 'sword': {
+        if (!me.dig || me.ug || me.state !== 'alive' || phase !== 'active') break;
+        const t = Date.now(); if (t < (me.swordAt || 0)) break; me.swordAt = t + 280; me.protUntil = 0;
+        let d = (m.d || []).map(Number); if (d.length !== 3 || d.some((v) => !Number.isFinite(v))) break;
+        const l = Math.hypot(d[0], d[1], d[2]) || 1; d = d.map((v) => v / l);
+        const ox = me.x, oy = me.y + S.P.EYE, oz = me.z; let best = null, bd = 1e9;
+        for (const q of players.values()) {
+          if (q === me || q.state !== 'alive' || q.ug || ally(me, q) || !!q.pit !== !!me.pit) continue;
+          const cx = q.x - ox, cy = q.y + 0.9 - oy, cz = q.z - oz, dd = Math.hypot(cx, cy, cz) || 1;
+          if (dd > 3.8 || (cx * d[0] + cy * d[1] + cz * d[2]) / dd < 0.4) continue;
+          if (S.rayWorld(boxes, ox, oy, oz, cx / dd, cy / dd, cz / dd, dd - 0.3) >= 0) continue;
+          if (dd < bd) { bd = dd; best = q; }
+        }
+        if (best) damage(best, me, 75, false, 'sword');
+        break;
+      }
       case 'wind': handleWind(me, m); break;
       case 'team': { // host moves a player to the other team (swaps with someone if that team is full)
         if (!cfg.teams || me.id !== hostId || (phase !== 'wait' && phase !== 'break')) break;
@@ -710,12 +766,12 @@ function tick() {
         rosterDirty = true; broadcast({ t: 'phase', phase, endsAt: phaseEnds, ...mapInfo() });
         break;
       }
-      case 'code': if (PLANE_CODES.includes(S.codeHash(m.c || ''))) { me.plane = typeof m.set === 'boolean' ? m.set : !me.plane; if (!me.plane) me.pfly = 0; send(me, { t: 'unlocked', on: me.plane ? 1 : 0, plane: 1 }); } else if (S.codeHash(m.c || '') === CHUD_CODE) { me.chud = typeof m.set === 'boolean' ? m.set : !me.chud; send(me, { t: 'unlocked', on: me.chud ? 1 : 0, chud: 1 }); } else if (S.codeHash(m.c || '') === ELY_CODE) { me.ely = typeof m.set === 'boolean' ? m.set : !me.ely; if (!me.ely) me.glide = me.boost = 0; send(me, { t: 'unlocked', on: me.ely ? 1 : 0, ely: 1 }); } else if (S.codeHash(m.c || '') === SECRET_CODE) { me.secret = typeof m.set === 'boolean' ? m.set : !me.secret; send(me, { t: 'unlocked', on: me.secret ? 1 : 0 }); } else send(me, { t: 'badcode' }); break; // entering the code toggles secret mode on/off
+      case 'code': if (S.codeHash(m.c || '') === DIG_CODE) { me.dig = typeof m.set === 'boolean' ? m.set : !me.dig; if (me.dig) { if (me.secret) { me.secret = false; send(me, { t: 'unlocked', on: 0 }); } if (me.plane) { me.plane = false; me.pfly = 0; send(me, { t: 'unlocked', on: 0, plane: 1 }); } } else if (me.ug) surfaceDig(me, true); send(me, { t: 'unlocked', on: me.dig ? 1 : 0, dig: 1 }); } else if (PLANE_CODES.includes(S.codeHash(m.c || ''))) { me.plane = typeof m.set === 'boolean' ? m.set : !me.plane; if (!me.plane) me.pfly = 0; send(me, { t: 'unlocked', on: me.plane ? 1 : 0, plane: 1 }); } else if (S.codeHash(m.c || '') === CHUD_CODE) { me.chud = typeof m.set === 'boolean' ? m.set : !me.chud; send(me, { t: 'unlocked', on: me.chud ? 1 : 0, chud: 1 }); } else if (S.codeHash(m.c || '') === ELY_CODE) { me.ely = typeof m.set === 'boolean' ? m.set : !me.ely; if (!me.ely) me.glide = me.boost = 0; send(me, { t: 'unlocked', on: me.ely ? 1 : 0, ely: 1 }); } else if (S.codeHash(m.c || '') === SECRET_CODE) { me.secret = typeof m.set === 'boolean' ? m.set : !me.secret; send(me, { t: 'unlocked', on: me.secret ? 1 : 0 }); } else send(me, { t: 'badcode' }); break; // entering the code toggles secret mode on/off
       case 'ping': send(me, { t: 'pong', c: m.c }); break;
     }
   }
   function leave(me) {
-    players.delete(me.id); broadcast({ t: 'leave', id: me.id }); rosterDirty = true; syncBots();
+    players.delete(me.id); if (pit && pit.owner === me) pit.ended = true; broadcast({ t: 'leave', id: me.id }); rosterDirty = true; syncBots();
     if (hostId === me.id) { const nx = [...players.values()].find((q) => !q.bot); hostId = nx ? nx.id : 0; }
     if (cfg.need > 1) broadcast({ t: 'phase', phase, endsAt: phaseEnds, ...mapInfo() });
   }

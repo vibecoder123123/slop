@@ -1,6 +1,6 @@
 // game.js — Block Kills client
 import * as THREE from '/three/three.module.min.js';
-import { WEAPONS, ITEMS, TIERS, tierFor, P, MOVE, ARENA, MAX_HP, PRIMARIES, SECONDARIES, getMap, getLighting, MAP_NAMES, moveAndCollide, rayWorld, sanitizeLoadout, ELY, elytraTick, CHUD_GUN, grenadePath, codeHash, CROUCH_H, CROUCH_EYE, embedded } from '/shared.js';
+import { WEAPONS, ITEMS, TIERS, tierFor, P, MOVE, ARENA, MAX_HP, PRIMARIES, SECONDARIES, getMap, getLighting, MAP_NAMES, moveAndCollide, rayWorld, sanitizeLoadout, ELY, elytraTick, CHUD_GUN, grenadePath, codeHash, CROUCH_H, CROUCH_EYE, embedded, PIT } from '/shared.js';
 import { initAudio, sfx, toggleMute } from '/audio.js';
 import { makePlayerModel, makeGunModel, makeTag, updateTag, lambert, makePlane } from '/models.js';
 
@@ -93,13 +93,14 @@ function loadMap(i) {
     lightGroup.add(sl, sl.target);
     glow(x, y + 0.45, z, c, 5, 0.2);
   }
+  { const pl = new THREE.PointLight(0xffd9a0, 2.2, 0, 1.6); pl.position.set(PIT.x, PIT.y + 7, PIT.z); lightGroup.add(pl); } // lights the pit room
   for (const b of MAP.boxes) {
     const w = b.maxx - b.minx, h = b.maxy - b.miny, d = b.maxz - b.minz;
     let mat;
     if (b.g) { const t = studTexture(th.ground).clone(); t.needsUpdate = true; t.repeat.set(w / 2, d / 2); mat = new THREE.MeshLambertMaterial({ map: t }); }
     else mat = lambert(b.c);
     const m = new THREE.Mesh(BOXGEO, mat);
-    m.castShadow = !b.g && !b.ceil; m.receiveShadow = true;
+    m.castShadow = !b.g && !b.ceil && !b.pit; m.receiveShadow = true;
     m.scale.set(w, h, d);
     m.position.set((b.minx + b.maxx) / 2, (b.miny + b.maxy) / 2, (b.minz + b.maxz) / 2);
     worldGroup.add(m);
@@ -221,7 +222,9 @@ function updateRemotes(dt) {
     const info = roster.get(e.id);
     updateTag(e.tag, info ? info.name : '...', e.hp + e.sh * 0.0, e.streak, info && myTeam >= 0 && info.team >= 0 ? (info.team === myTeam ? '#5dff7a' : '#ff6b5a') : '#fff');
     const dist = Math.hypot(s.x - me.x, s.z - me.z);
-    e.tag.sprite.visible = dist < 70 && !(radar && false);
+    e.tag.sprite.visible = dist < 70 && !(radar && false) && !(e.fl & 128);
+    e.model.group.visible = !(e.fl & 128);
+    digMarker(e, !!(e.fl & 128), s.x, s.z, dt);
   }
 }
 
@@ -342,6 +345,7 @@ function connect() {
     if (save.chudCode && save.chudOn) send({ t: 'code', c: save.chudCode, set: true });
     if (save.elyCode && save.elyOn) send({ t: 'code', c: save.elyCode, set: true });
     if (save.planeCode && save.planeOn) send({ t: 'code', c: save.planeCode, set: true });
+    if (save.digCode && save.digOn) send({ t: 'code', c: save.digCode, set: true });
   };
   ws.onmessage = (ev) => { let m; try { m = JSON.parse(ev.data); } catch { return; } onMsg(m); };
   const hostName = wsUrl().replace(/^wss?:\/\//, '').split('/')[0];
@@ -384,6 +388,15 @@ function onMsg(m) {
       if (m.map != null && m.map !== mapIdx) loadMap(m.map);
       if (phase === 'active') { lastResult = null; renderLastResult(); respawnAt = 0; }
       break;
+    case 'dug':
+      if (m.ug) { ug = true; me.y = -2.5; me.vx = me.vy = me.vz = 0; me.onGround = false; digPing = 0; sfx.boom && sfx.boom(); }
+      else { ug = false; me.y = 0; me.vy = 0; me.onGround = true; burstDirt(me.x, me.z, 14); }
+      break;
+    case 'digno': notice(m.why === 'room' ? 'No room to surface here' : 'Dig on cooldown', '#ffd23f'); sfx.deny(); break;
+    case 'pit':
+      me.x = m.x; me.y = m.y; me.z = m.z; me.vx = me.vy = me.vz = 0; me.pit = !!m.on; ug = false; me.onGround = false;
+      if (m.on) { showBanner(m.owner ? 'PIT DUEL' : 'DRAGGED INTO THE PIT', m.owner ? 'finish them' : 'fight or die'); sfx.boom && sfx.boom(); } else notice('Back on the surface', '#7CFC9A');
+      break;
     case 'tp': me.x = m.x; me.y = m.y; me.z = m.z; me.vx = me.vy = me.vz = 0; break;
     case 'spawn': onSpawn(m); break;
     case 'died': onDied(m); break;
@@ -396,6 +409,14 @@ function onMsg(m) {
     case 'boom': onBoom(m); break;
     case 'bombok': if (m.k === 'n') nukeCd = m.cd; else bombCd = m.cd; break;
     case 'unlocked':
+      if (m.dig) {
+        setDig(!!m.on);
+        if (pendingCode) {
+          if (m.on) save.digCode = pendingCode; persist(); pendingCode = '';
+          notice(m.on ? '⛏️ Dig sword ON: V dig · F dash · click slash' : '⛏️ Dig sword OFF', m.on ? '#7CFC9A' : '#ffd23f');
+          $('codeMsg').textContent = m.on ? '✅ DIG SWORD ON: V dig/surface · F dash · click slash (enter code again to switch off)' : '⛏️ Dig sword OFF (enter code again to switch on)';
+        } break;
+      }
       if (m.plane) {
         setPlane(!!m.on);
         if (pendingCode) {
@@ -425,7 +446,7 @@ function onMsg(m) {
         notice(m.on ? '🔓 Secret mode ON: Spear [V] · Mace [X] · Wind Charges [C]' : '🔫 Secret mode OFF: gun back', m.on ? '#7CFC9A' : '#ffd23f');
         $('codeMsg').textContent = m.on ? '✅ ON: V spear · X mace · C wind (enter code again to switch off)' : '🔫 OFF (enter code again to switch on)';
       } break;
-    case 'badcode': if (pendingCode) { pendingCode = ''; $('codeMsg').textContent = '❌ Wrong code'; sfx.deny(); } else { save.code = ''; save.secretOn = false; save.elyCode = ''; save.elyOn = false; save.chudCode = ''; save.chudOn = false; save.planeCode = ''; save.planeOn = false; persist(); } break;
+    case 'badcode': if (pendingCode) { pendingCode = ''; $('codeMsg').textContent = '❌ Wrong code'; sfx.deny(); } else { save.code = ''; save.secretOn = false; save.elyCode = ''; save.elyOn = false; save.chudCode = ''; save.chudOn = false; save.planeCode = ''; save.planeOn = false; save.digCode = ''; save.digOn = false; persist(); } break;
     case 'kb': me.vx += m.vx; me.vz += m.vz; me.vy = m.vy; me.onGround = false; kbT = 0.7; break;
     case 'wburst': onWindBurst(m); break;
     case 'teamSet': myTeam = m.team; renderTeams(); break;
@@ -474,7 +495,7 @@ function onSnapshot(m) {
   for (const [id, gm] of grenadeMeshes) if (!gseen.has(id)) { scene.remove(gm); grenadeMeshes.delete(id); }
 }
 function onSpawn(m) {
-  endGlide(); me.x = m.x; me.y = m.y; me.z = m.z; me.vx = me.vy = me.vz = 0; me.onGround = true;
+  endGlide(); ug = false; me.pit = false; me.x = m.x; me.y = m.y; me.z = m.z; me.vx = me.vy = me.vz = 0; me.onGround = true;
   me.yaw = m.yaw; me.pitch = 0; recoilP = recoilY = 0;
   me.alive = true; me.hp = MAX_HP; me.shield = 0; me.streak = 0; me.fl = 0;
   protUntil = performance.now() + m.prot;
@@ -545,7 +566,7 @@ function onHurt(m) {
 function onKillFeed(m) {
   const feed = $('killfeed');
   const d = document.createElement('div');
-  const wname = m.w === 'grenade' ? '💣' : m.w === 'spear' ? '🔱 Spear' : m.w === 'mace' ? '🔨 Mace' : m.w === 'wind' ? '🌀 Wind' : m.w === 'bomb' ? '✈️ Bomb' : m.w === 'nuke' ? '☢️ Nuke' : (WEAPONS[m.w] ? WEAPONS[m.w].name : '');
+  const wname = m.w === 'grenade' ? '💣' : m.w === 'spear' ? '🔱 Spear' : m.w === 'mace' ? '🔨 Mace' : m.w === 'wind' ? '🌀 Wind' : m.w === 'sword' ? '⛏️ Dig Sword' : m.w === 'bomb' ? '✈️ Bomb' : m.w === 'nuke' ? '☢️ Nuke' : (WEAPONS[m.w] ? WEAPONS[m.w].name : '');
   d.textContent = m.self ? m.vn + ' blew themselves up' : m.kn + '  [' + wname + ']' + (m.hs ? ' 🎯' : '') + '  ' + m.vn + (m.ks >= 3 ? '   🔥' + m.ks : '');
   if (m.k === myId || m.v === myId) d.className = 'me';
   feed.appendChild(d);
@@ -616,6 +637,51 @@ function updateNukeBalls(dt) {
     n.ball.material.opacity = Math.max(0, (n.stem ? 0.85 : 0.9) * (1 - Math.max(0, n.t - 1.5) / 2.5));
     if (n.t > 4) { scene.remove(n.ball); nukeBalls.splice(i, 1); }
   }
+}
+let digOn = false, ug = false, digPing = 0, swordCd = 0, dashCd = 0, digHud = null, digTrailT = 0;
+const mounds = [], digRing = new THREE.Group(), digHump = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.7, 1.5), lambert(0x6b4a2b));
+{ const ringM = new THREE.Mesh(new THREE.RingGeometry(6.5, 7, 56), new THREE.MeshBasicMaterial({ color: 0xffb347, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false })); ringM.rotation.x = -Math.PI / 2;
+  const fill = new THREE.Mesh(new THREE.CircleGeometry(6.5, 48), new THREE.MeshBasicMaterial({ color: 0x8a5a2b, transparent: true, opacity: 0.28, side: THREE.DoubleSide, depthWrite: false })); fill.rotation.x = -Math.PI / 2;
+  digRing.add(ringM, fill); digRing.position.y = 0.08; digRing.visible = false; digHump.visible = false; scene.add(digRing, digHump); }
+const dirtCols = [0x6b4a2b, 0x7a5533, 0x5a3d22, 0x8a6a3f];
+function burstDirt(x, z, n) { spawnBurst(x, 0.3, z, dirtCols, n, 4, 0.2); }
+function addMound(x, z) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(0.9 + Math.random() * 0.4, 0.3 + Math.random() * 0.2, 0.9 + Math.random() * 0.4), lambert(dirtCols[(Math.random() * 4) | 0]));
+  m.position.set(x + (Math.random() - 0.5) * 0.5, 0.15, z + (Math.random() - 0.5) * 0.5); m.rotation.y = Math.random() * 3; scene.add(m); mounds.push({ m, t: 0 });
+}
+function updateDigFx(dt) {
+  for (let i = mounds.length - 1; i >= 0; i--) { const o = mounds[i]; o.t += dt; if (o.t > 2.6) { scene.remove(o.m); mounds.splice(i, 1); } else if (o.t > 1.8) o.m.scale.setScalar(Math.max(0.01, 1 - (o.t - 1.8) / 0.8)); }
+  swordCd -= dt; dashCd -= dt;
+  const self = ug && me.alive;
+  digRing.visible = self; digHump.visible = self;
+  if (self) { digRing.position.set(me.x, 0.08, me.z); digRing.rotation.y += dt * 0.5; digHump.position.set(me.x, 0.3, me.z); digTrailT -= dt; if (digTrailT <= 0 && Math.hypot(me.vx, me.vz) > 1) { digTrailT = 0.07; addMound(me.x, me.z); } }
+  if (digOn && digHud) digHud.textContent = '⛏️ V ' + (ug ? 'SURFACE & PULL' : 'DIG') + '   ·   F DASH' + (dashCd > 0 ? ' …' : '') + '   ·   CLICK SLASH (75)';
+  if (digOn && me.alive && locked && !ug && mouseDown && swordCd <= 0 && phase === 'active') doSword();
+}
+function digMarker(e, on, x, z, dt) {
+  if (!e.dRing) { e.dRing = digRing.clone(); e.dHump = digHump.clone(); e.dRing.visible = e.dHump.visible = false; scene.add(e.dRing, e.dHump); e.dTrail = 0; }
+  e.dRing.visible = e.dHump.visible = on;
+  if (on) { e.dRing.position.set(x, 0.08, z); e.dRing.rotation.y += dt * 0.5; e.dHump.position.set(x, 0.3, z); e.dTrail -= dt; if (e.dTrail <= 0) { e.dTrail = 0.09; addMound(x, z); } }
+}
+function setDig(on) {
+  digOn = on; save.digOn = on; persist();
+  if (on) { endGlide(); crouching = false; me.h = 0; crouchK = 0; mouseDown = false; ads = false; }
+  else ug = false;
+  if (!digHud) { digHud = document.createElement('div'); digHud.style.cssText = 'position:fixed;left:50%;bottom:70px;transform:translateX(-50%);padding:6px 14px;background:rgba(0,0,0,.55);color:#fff;font:700 15px system-ui,sans-serif;border-radius:8px;z-index:20;display:none;letter-spacing:.5px'; document.body.appendChild(digHud); }
+  digHud.style.display = on ? 'block' : 'none';
+}
+function requestDig() { if (!digOn || !me.alive || !locked || phase !== 'active' || me.pit) return; if (ug && embedded(me.x, 0, me.z, MAP.boxes, 0.1, 0)) { notice('No room to surface here', '#ffd23f'); sfx.deny(); return; } send({ t: 'dig' }); }
+function doDigDash() {
+  if (!digOn || !me.alive || !locked || dashCd > 0) return;
+  dashCd = 1.2; viewBasis(); const hl = Math.hypot(_f.x, _f.z) || 1; dashDir = [_f.x / hl, _f.z / hl]; dashT = 0.3; kick = 0.3; sfx.firework && sfx.firework();
+}
+function doSword() { swordCd = 0.28; viewBasis(); send({ t: 'sword', d: [r3(_f.x), r3(_f.y), r3(_f.z)] }); swingT = 0.001; sfx.click(); kick = 0.4; }
+function ugStep(dt) { // moving through the dirt: no walls, just the arena edge
+  const fw = locked ? (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0) : 0, st = locked ? (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0) : 0;
+  let vx, vz;
+  if (dashT > 0) { dashT -= dt; vx = dashDir[0] * 17; vz = dashDir[1] * 17; }
+  else { let wx = -Math.sin(me.yaw) * fw + Math.cos(me.yaw) * st, wz = -Math.cos(me.yaw) * fw - Math.sin(me.yaw) * st; const l = Math.hypot(wx, wz); if (l > 1) { wx /= l; wz /= l; } vx = wx * 9; vz = wz * 9; }
+  me.vx = vx; me.vz = vz; me.vy = 0; me.x += vx * dt; me.z += vz * dt; me.y = -2.5; me.onGround = false;
 }
 let planeOn = false, bombCd = 0, nukeCd = 0, planeSelf = null, planeBank = 0, nukeFlash = 0, planeHud = null;
 function setPlane(on) {
@@ -702,6 +768,13 @@ function buildMelee(kind) {
     bx(0.08, 0.08, 0.3, metal, 0, 0, -1.4);          // blade
     bx(0.05, 0.05, 0.15, metal, 0, 0, -1.62);        // tip
     bx(0.16, 0.04, 0.06, metal, 0, 0, -1.25);        // crossguard
+  } else if (kind === 'sword') { // digging sword: broad blade with a drill-like orange edge
+    bx(0.06, 0.06, 0.4, wood, 0, 0, 0.0);
+    bx(0.3, 0.05, 0.07, gold, 0, 0, -0.22);
+    bx(0.1, 0.035, 1.1, metal, 0, 0, -0.8);
+    bx(0.03, 0.04, 1.05, lambert(0xff8a1f), 0.065, 0, -0.8);
+    bx(0.03, 0.04, 1.05, lambert(0xff8a1f), -0.065, 0, -0.8);
+    bx(0.08, 0.03, 0.14, metal, 0, 0, -1.4);
   } else {
     bx(0.06, 0.06, 0.95, wood, 0, 0, -0.3);          // handle
     bx(0.07, 0.07, 0.1, gold, 0, 0, 0.2);
@@ -722,6 +795,16 @@ function setMvmKind(kind) {
 }
 function showMelee(kind) { setMvmKind(kind); mvm.visible = true; swingT = 0.001; }
 function updateMelee(dt) {
+  if (digOn && me.alive) { // dig sword in hand
+    if (ug) { mvm.visible = false; return; }
+    setMvmKind('sword'); mvm.visible = true;
+    if (swingT > 0) {
+      swingT += dt; const k = Math.min(1, swingT / 0.22);
+      mvm.position.set(0.3 - Math.sin(k * Math.PI) * 0.25, -0.26, -0.5 - Math.sin(k * Math.PI) * 0.25); mvm.rotation.set(-0.5 + Math.sin(k * Math.PI) * 0.9, Math.sin(k * Math.PI) * 0.9, 0.5 - k * 1.1);
+      if (k >= 1) swingT = 0;
+    } else { mvm.position.set(0.32, -0.34 + Math.sin(time * 1.8) * 0.012, -0.55); mvm.rotation.set(-0.5, 0.1, 0.5); }
+    return;
+  }
   if (!secretOn || !me.alive) { mvm.visible = false; swingT = 0; holdT = 0; return; }
   mvm.visible = true;
   if (holdT > 0 || (keys.KeyV && locked)) { // spear stays out for the dash and for as long as V is held
@@ -1091,10 +1174,10 @@ document.addEventListener('keydown', (e) => {
   else if (e.code === 'Digit2') switchTo('s');
   else if (e.code === 'KeyR') startReload();
   else if (e.code === 'KeyQ') useItem(0);
-  else if (e.code === 'KeyV' && !e.repeat) doMelee('spear');
+  else if (e.code === 'KeyV' && !e.repeat) { if (digOn) requestDig(); else doMelee('spear'); }
   else if (e.code === 'KeyX' && !e.repeat) doMelee('mace');
   else if (e.code === 'KeyC' && !e.repeat) { if (planeOn) dropBomb(); else doWind(); }
-  else if (e.code === 'KeyF' && !e.repeat) { if (planeOn) dropNuke(); else useFirework(); }
+  else if (e.code === 'KeyF' && !e.repeat) { if (digOn) doDigDash(); else if (planeOn) dropNuke(); else useFirework(); }
   else if (e.code === 'Space' && !e.repeat) tryGlide();
   else if (e.code === 'KeyE') useItem(1);
   else if ((e.code === 'Minus' || e.code === 'Equal') && save.sensLock) notice('🔒 Sensitivity is locked at 0.2', '#ff6b5a');
@@ -1199,7 +1282,7 @@ function updateMe(dt) {
   // movement
   let fw = (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0), st = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0);
   if (!locked) { fw = 0; st = 0; }
-  const wantCrouch = !!(keys.KeyV && !secretOn || keys.KeyZ) && locked && !gliding && !planeOn; // V crouches (when the spear isn't on V); Z always does
+  const wantCrouch = !!(keys.KeyV && !secretOn && !digOn || keys.KeyZ) && locked && !gliding && !planeOn && !ug; // V crouches (when the spear isn't on V); Z always does
   // stand up only if there's room above (so you can crouch under low gaps and stay low until clear)
   crouching = wantCrouch || (crouching && me.h && embedded(me.x, me.y, me.z, MAP.boxes, 0.05, 0));
   me.h = crouching ? CROUCH_H : 0; crouchK += ((crouching ? 1 : 0) - crouchK) * Math.min(1, dt * 12);
@@ -1213,38 +1296,38 @@ function updateMe(dt) {
   const ctl = me.onGround ? (hasIn ? 26 : 48) : 2.5; // snappy start/stop on the ground, floaty in the air
   fwCd -= dt; glideGrace -= dt;
   if (planeOn) { dashT = 0; kbT = 0; }
-  if (dashT > 0) { // spear lunge overrides movement for its duration
+  if (dashT > 0 && !ug) { // spear lunge overrides movement for its duration
     dashT -= dt; dashPing -= dt; if (!gliding) { me.vx = dashDir[0] * 17; me.vz = dashDir[1] * 17; }
-    if (dashPing <= 0) { dashPing = 0.08; viewBasis(); send({ t: 'melee', k: 'spear', cont: 1, d: [r3(_f.x), r3(_f.y), r3(_f.z)] }); }
+    if (dashPing <= 0 && secretOn) { dashPing = 0.08; viewBasis(); send({ t: 'melee', k: 'spear', cont: 1, d: [r3(_f.x), r3(_f.y), r3(_f.z)] }); }
   }
   kbT = Math.max(0, kbT - dt);
   holdPing -= dt;
   if (secretOn && keys.KeyV && locked && dashT <= 0 && holdPing <= 0 && Math.hypot(me.vx, me.vy, me.vz) > 5) { holdPing = 0.08; viewBasis(); send({ t: 'melee', k: 'spear', cont: 1, hold: 1, d: [r3(_f.x), r3(_f.y), r3(_f.z)] }); } // spear held out while moving fast keeps hitting
   if (dashT > 0) { /* velocity already set */ }
   else if (kbT > 0) { if (hasIn) { me.vx += wx * 6 * dt; me.vz += wz * 6 * dt; } } // knocked back: keep the momentum
-  else if (!gliding && !planeOn) {
+  else if (!gliding && !planeOn && !ug) {
     if (me.onGround && !hasIn) { me.vx = 0; me.vz = 0; } // instant stop, no ice sliding
     me.vx += (wx * speed - me.vx) * Math.min(1, ctl * dt);
     me.vz += (wz * speed - me.vz) * Math.min(1, ctl * dt);
   }
-  if (planeOn) { /* flown in planeStep */ }
+  if (planeOn || ug) { /* flown / dug elsewhere */ }
   else if (gliding) glidePhys(dt);
   else {
     if (me.onGround) { me.vy = Math.max(me.vy, -1); if (keys.Space && locked) { me.vy = MOVE.JUMP; me.onGround = false; } }
     me.vy -= MOVE.GRAV * dt;
   }
-  if (planeOn) planeStep(dt); else moveAndCollide(me, dt, MAP.boxes);
+  if (planeOn) planeStep(dt); else if (ug) ugStep(dt); else moveAndCollide(me, dt, MAP.boxes);
   if (gliding && me.onGround && glideGrace <= 0) endGlide(); // touching down ends the glide
   if (me.y > 36) { me.y = 36; if (me.vy > 0) me.vy = 0; }
   me.x = clamp(me.x, -ARENA + 0.4, ARENA - 0.4); me.z = clamp(me.z, -ARENA + 0.4, ARENA - 0.4);
-  if (me.y < -3) { me.y = 0; me.vy = 0; }
+  if (me.y < -3 && !me.pit && !ug) { me.y = 0; me.vy = 0; }
   const hs = Math.hypot(me.vx, me.vz);
   if (me.onGround && hs > 2) { stepT -= dt * (hs / 6); if (stepT <= 0) { stepT = 0.38; sfx.step(); } }
   // secret mode: the mace is always in hand, left click swings it like a sword
   if (secretOn && locked && mouseDown && performance.now() >= secCd.mace) doMelee('mace');
   // shooting
   if (locked && switchT <= 0) {
-    const want = !secretOn && !planeOn && mouseDown && (w.auto || !firedClick);
+    const want = !secretOn && !planeOn && !digOn && mouseDown && (w.auto || !firedClick);
     if (want && fireCd <= 0 && !reloading && !(sprinting && false)) {
       if (ammo[slot] > 0) {
         doShoot(); ammo[slot]--; fireCd = 1 / w.rof; if (!w.auto) firedClick = true;
@@ -1256,7 +1339,11 @@ function updateMe(dt) {
   // camera
   const bob = me.onGround ? Math.sin(time * (sprinting ? 13 : 9)) * Math.min(1, hs / 6) * 0.025 * (1 - adsT) : 0;
   const sx = shake > 0 ? (Math.random() - 0.5) * shake * 0.3 : 0;
-  if (planeOn) { // third person, behind and above the plane
+  if (ug) { // underground: look down on yourself from above the surface
+    const fx = -Math.sin(me.yaw), fz = -Math.cos(me.yaw);
+    camera.position.set(me.x - fx * 7, 6.5, me.z - fz * 7);
+    camera.lookAt(me.x + fx * 5, 0, me.z + fz * 5);
+  } else if (planeOn) { // third person, behind and above the plane
     const cp = Math.cos(me.pitch), fx = -Math.sin(me.yaw) * cp, fy = Math.sin(me.pitch), fz = -Math.cos(me.yaw) * cp;
     const px = me.x, py = me.y + 0.9, pz = me.z;
     camera.position.set(px - fx * 9 + sx, Math.max(0.6, py - fy * 9 + 2.6) + sx, pz - fz * 9);
@@ -1272,9 +1359,9 @@ function updateMe(dt) {
   // viewmodel
   setViewGun(chudOn ? 'chud' : activeLoadout[slot]);
   const scoped = w.scope && adsT > 0.85;
-  vm.visible = !scoped && !secretOn && !planeOn && swingT <= 0;
+  vm.visible = !scoped && !secretOn && !planeOn && !digOn && swingT <= 0;
   $('scope').style.display = scoped ? 'block' : 'none';
-  $('crosshair').style.display = planeOn ? 'none' : scoped || adsT > 0.6 && w.ads === 0 ? 'none' : 'block';
+  $('crosshair').style.display = planeOn || ug ? 'none' : scoped || adsT > 0.6 && w.ads === 0 ? 'none' : 'block';
   const rp = reloading ? Math.sin((1 - reloadT / reloadTotal) * Math.PI) : 0;
   const swp = Math.max(0, switchT) / 0.28;
   vm.position.set(0.2 * (1 - adsT) + Math.sin(time * 9) * 0.004 * Math.min(1, hs / 6), -0.2 + adsT * 0.04 - rp * 0.1 - swp * 0.35 + bob * 0.5 - (sprinting ? 0.04 : 0), -0.45 + adsT * 0.12 + kick * 0.05);
@@ -1297,7 +1384,7 @@ let lastSend = 0;
 function sendState(t) {
   if (!me.alive || t - lastSend < 33) return;
   lastSend = t;
-  send({ t: 'st', x: r3(me.x), y: r3(me.y), z: r3(me.z), yaw: r3(viewYaw()), pitch: r3(viewPitch()), w: slot, c: crouching ? 1 : 0, g: gliding ? 1 : 0, b: gliding && fws.length ? 1 : 0, pl: planeOn ? 1 : 0 });
+  send({ t: 'st', x: r3(me.x), y: r3(me.y), z: r3(me.z), yaw: r3(viewYaw()), pitch: r3(viewPitch()), w: slot, c: crouching ? 1 : 0, g: gliding ? 1 : 0, b: gliding && fws.length ? 1 : 0, pl: planeOn ? 1 : 0, ug: ug ? 1 : 0 });
 }
 let last = performance.now(), fpsN = 0, fpsT = 0;
 function frame() {
@@ -1306,7 +1393,8 @@ function frame() {
   const dt = Math.min(0.05, (t - last) / 1000); last = t; time += dt;
   fpsN++; fpsT += dt; if (fpsT >= 1) { fps = fpsN; fpsN = 0; fpsT = 0; }
   if (me.alive) updateMe(dt); else { updateLobbyCam(dt); gliding = false; }
-  bombCd -= dt; nukeCd -= dt; updateNukeBalls(dt);
+  bombCd -= dt; nukeCd -= dt; updateNukeBalls(dt); updateDigFx(dt);
+  if (!me.alive) ug = false;
   if (planeOn && planeHud) planeHud.textContent = '✈️ C BOMB' + (bombCd > 0 ? ' …' : '') + '   ·   F NUKE' + (nukeCd > 0 ? ' ' + Math.ceil(nukeCd) + 's' : ' READY') + '   ·   A/D turn  W/S speed';
   if (planeSelf && !me.alive) planeSelf.visible = false; else if (planeSelf) planeSelf.visible = planeOn;
   if (nukeFlash > 0) { nukeFlash -= dt * 0.8; flashEl.style.opacity = Math.max(0, nukeFlash); } else if (flashEl.style.opacity !== '0') flashEl.style.opacity = 0;
