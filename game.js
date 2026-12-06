@@ -382,8 +382,10 @@ function onMsg(m) {
       break;
     case 's': onSnapshot(m); break;
     case 'roster': setRoster(m.r); break;
+    case 'vote': voteOpts = m.opts; voteC = m.c; myVote = -1; renderVote(); break;
+    case 'votes': voteC = m.c; if (m.next != null) nextIdx = m.next; renderVote(); break;
     case 'phase':
-      phase = m.phase; phaseEnds = m.endsAt; if (m.need) { needN = m.need; haveN = m.have; } if (m.host != null) hostId = m.host; renderTeams();
+      phase = m.phase; renderVote(); phaseEnds = m.endsAt; if (m.need) { needN = m.need; haveN = m.have; } if (m.host != null) hostId = m.host; renderTeams();
       if (m.next != null) nextIdx = m.next;
       if (m.map != null && m.map !== mapIdx) loadMap(m.map);
       if (phase === 'active') { lastResult = null; renderLastResult(); respawnAt = 0; }
@@ -682,6 +684,28 @@ function ugStep(dt) { // moving through the dirt: no walls, just the arena edge
   if (dashT > 0) { dashT -= dt; vx = dashDir[0] * 17; vz = dashDir[1] * 17; }
   else { let wx = -Math.sin(me.yaw) * fw + Math.cos(me.yaw) * st, wz = -Math.cos(me.yaw) * fw - Math.sin(me.yaw) * st; const l = Math.hypot(wx, wz); if (l > 1) { wx /= l; wz /= l; } vx = wx * 9; vz = wz * 9; }
   me.vx = vx; me.vz = vz; me.vy = 0; me.x += vx * dt; me.z += vz * dt; me.y = -2.5; me.onGround = false;
+}
+let voteOpts = null, voteC = [0, 0, 0], myVote = -1, voteEl = null;
+function renderVote() {
+  if (!voteEl) {
+    voteEl = document.createElement('div');
+    voteEl.style.cssText = 'position:fixed;left:50%;top:92px;transform:translateX(-50%);z-index:60;display:none;text-align:center;font:700 14px system-ui,sans-serif;color:#fff;background:rgba(0,0,0,.72);padding:10px 14px;border-radius:12px;pointer-events:auto';
+    document.body.appendChild(voteEl);
+    setInterval(() => { const t = document.getElementById('voteT'); if (t) t.textContent = Math.max(0, Math.ceil((phaseEnds - Date.now()) / 1000)) + 's'; }, 400);
+  }
+  const show = !!voteOpts && phase === 'break';
+  voteEl.style.display = show ? 'block' : 'none';
+  if (!show) { if (phase === 'active') voteOpts = null; return; }
+  voteEl.innerHTML = '<div style="margin-bottom:8px">🗳️ VOTE NEXT MAP · <span id="voteT"></span></div>';
+  const row = document.createElement('div'); row.style.cssText = 'display:flex;gap:8px';
+  voteOpts.forEach((o, i) => {
+    const b = document.createElement('button');
+    b.textContent = MAP_NAMES[o] + '  ·  ' + (voteC[i] || 0);
+    b.style.cssText = 'cursor:pointer;padding:10px 14px;border-radius:8px;border:2px solid ' + (myVote === i ? '#7CFC9A' : '#666') + ';background:' + (myVote === i ? '#1f5a2e' : '#2a2f36') + ';color:#fff;font:700 14px system-ui,sans-serif';
+    b.onclick = (e) => { e.stopPropagation(); myVote = i; send({ t: 'vote', i }); renderVote(); sfx.click(); };
+    row.appendChild(b);
+  });
+  voteEl.appendChild(row);
 }
 let planeOn = false, bombCd = 0, nukeCd = 0, planeSelf = null, planeBank = 0, nukeFlash = 0, planeHud = null;
 function setPlane(on) {

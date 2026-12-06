@@ -63,7 +63,10 @@ let mapIndex = cfg.maps[Math.floor(Math.random() * cfg.maps.length)]; // start o
 let MAP = S.getMap(mapIndex);
 let boxes = MAP.boxes;
 let spawns = MAP.spawns;
-const nextMapIndex = () => cfg.maps[(cfg.maps.indexOf(mapIndex) + 1) % cfg.maps.length];
+let vote = null; // end-of-round map vote: { opts: [3 map ids], votes: Map(playerId -> option) }
+const voteCounts = () => vote.opts.map((_, i) => [...vote.votes.values()].filter((v) => v === i).length);
+const voteLeader = () => { const c = voteCounts(); let b = 0; for (let i = 1; i < c.length; i++) if (c[i] > c[b]) b = i; return vote.opts[b]; }; // ties go to the first option
+const nextMapIndex = () => vote ? voteLeader() : cfg.maps[(cfg.maps.indexOf(mapIndex) + 1) % cfg.maps.length];
 let fullAt = 0, hostId = 0; // the room host (first real player in); only the host can move players between teams
 const mapInfo = () => ({ map: mapIndex, next: nextMapIndex(), have: realCount(), need: cfg.need, mode: cfg.mode, host: hostId });
 const ally = (a, b) => !!cfg.teams && a.team >= 0 && a.team === b.team;
@@ -133,7 +136,13 @@ function endRound() {
     p.state = 'lobby'; p.streak = 0; p.shield = 0; p.respawnAt = phaseEnds;
   }
   grenades = [];
+  vote = null;
+  if (cfg.maps.length >= 3) { // players vote on the next map: 3 random options
+    const pool = cfg.maps.filter((m) => m !== mapIndex).sort(() => Math.random() - 0.5);
+    vote = { opts: pool.slice(0, 3), votes: new Map() };
+  }
   broadcast({ t: 'phase', phase, endsAt: phaseEnds, ...mapInfo() });
+  if (vote) broadcast({ t: 'vote', opts: vote.opts, c: voteCounts(), endsAt: phaseEnds });
   rosterDirty = true;
 }
 function toWait() {
@@ -147,6 +156,7 @@ function startRound(rotate = true) {
   phase = 'active';
   phaseEnds = Date.now() + cfg.roundMs;
   if (rotate) { mapIndex = nextMapIndex(); MAP = S.getMap(mapIndex); boxes = MAP.boxes; spawns = MAP.spawns; }
+  vote = null;
   grenades = [];
   for (const p of players.values()) {
     p.kills = 0; p.deaths = 0; p.streak = 0; p.bestStreak = 0; p.deployed = false; p.respawnAt = 0; p.state = 'lobby';
@@ -683,6 +693,7 @@ function tick() {
     syncBots();
     send(me, { t: 'welcome', build: BUILD_ID, id: me.id, st: Date.now(), phase, endsAt: phaseEnds, ...mapInfo(), team: me.team, target: cfg.target || 0, room: roomKey, roster: rosterList() });
     if (cfg.need > 1) broadcast({ t: 'phase', phase, endsAt: phaseEnds, ...mapInfo() }, me);
+    if (vote && phase === 'break') send(me, { t: 'vote', opts: vote.opts, c: voteCounts(), endsAt: phaseEnds });
     rosterDirty = true;
     return me;
   }
@@ -717,6 +728,12 @@ function tick() {
           me.yaw = Number(m.yaw) || 0; me.pitch = clamp(Number(m.pitch) || 0, -1.6, 1.6);
           me.cw = m.w === 's' ? 's' : 'p'; }
         break;
+      case 'vote': {
+        if (!vote || phase !== 'break') break;
+        const i = m.i | 0; if (i < 0 || i >= vote.opts.length) break;
+        vote.votes.set(me.id, i); broadcast({ t: 'votes', c: voteCounts(), next: nextMapIndex() });
+        break;
+      }
       case 'shoot': handleShoot(me, m); break;
       case 'item': handleItem(me, m); break;
       case 'bomb': { // plane mode: B = bomb, N = nuke
@@ -773,7 +790,7 @@ function tick() {
     }
   }
   function leave(me) {
-    players.delete(me.id); if (pit && pit.owner === me) pit.ended = true; broadcast({ t: 'leave', id: me.id }); rosterDirty = true; syncBots();
+    players.delete(me.id); if (vote) vote.votes.delete(me.id); if (pit && pit.owner === me) pit.ended = true; broadcast({ t: 'leave', id: me.id }); rosterDirty = true; syncBots();
     if (hostId === me.id) { const nx = [...players.values()].find((q) => !q.bot); hostId = nx ? nx.id : 0; }
     if (cfg.need > 1) broadcast({ t: 'phase', phase, endsAt: phaseEnds, ...mapInfo() });
   }
