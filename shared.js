@@ -78,7 +78,7 @@ export function falloff(w, dist) {
 }
 
 // ---------------------------------------------------------------- maps (deterministic, rotated every round)
-export const MAP_NAMES = ['Ziggurat', 'Canyon Run', 'Warehouse', 'Fortress', 'Rooftops', 'The Pit', 'Courtyard', 'Container Yard', 'Neon Box']; // 0-4 free-for-all, 5+ small duel arenas
+export const MAP_NAMES = ['Ziggurat', 'Canyon Run', 'Warehouse', 'Fortress', 'Rooftops', 'The Pit', 'Courtyard', 'Container Yard', 'Neon Box', 'Bush Meadow']; // 0-4 and 9 free-for-all, 5-8 small duel arenas
 
 function mulberry32(a) {
   return function () {
@@ -343,10 +343,34 @@ const LIGHTING = [
     lamps: [[-10, 9, -8, 0xffe0b0, 300], [10, 9, 8, 0xffe0b0, 300], [-10, 9, 8, 0xffe0b0, 300], [10, 9, -8, 0xffe0b0, 300]] },
   { sunPos: [20, 70, 10], hemiK: 0.5, sunK: 0.8,
     lamps: [[-12, 8, -8, 0xff2d95], [12, 8, 8, 0x00e5ff], [-12, 8, 8, 0xb6ff00], [12, 8, -8, 0xff2d95], [0, 8, 0, 0x00e5ff]].map(([x, y, z, c]) => [x, y, z, c, 260]) },
+  { sunPos: [40, 75, -30], hemiK: 0.62, sunK: 1.35 }, // Bush Meadow
 ];
 export function getLighting(i) { return LIGHTING[((i % LIGHTING.length) + LIGHTING.length) % LIGHTING.length]; }
 
-const GEN = [genZiggurat, genCanyon, genWarehouse, genFortress, genRooftops, genPit, genCourtyard, genYard, genNeonBox];
+// ---- 9: Bush Meadow (open grass with a hill in the middle, lots of bushes to hide in and a few trees)
+function genMeadow() {
+  const rnd = mulberry32(2024), B = builder();
+  B.shell(0x7c9a66, 0x6aa84f, 8);
+  const G = [0x2f7d32, 0x3b9a3f, 0x24692a, 0x4aa84a];
+  B.add(0, 0, 0, 18, 1.2, 18, 0x8c7a55); B.add(0, 1.2, 0, 11, 1.2, 11, 0x9c8a63); B.add(0, 2.4, 0, 5, 1.2, 5, 0xb09c70); // stepped hill
+  for (const [nx, nz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) B.stairs(0, 0, nx, nz, 9, 6, 6, 0.4, 0.5, 0, 0x8c7a55);
+  const bush = (cx, cz) => { const out = [], n = 3 + ((rnd() * 3) | 0); for (let i = 0; i < n; i++) { const w = 1.8 + rnd() * 1.8, d = 1.8 + rnd() * 1.8, h = 1.5 + rnd() * 1.1; out.push([cx + (rnd() - 0.5) * 2.2, 0, cz + (rnd() - 0.5) * 2.2, w, h, d, G[(rnd() * 4) | 0]]); } return out; };
+  const placed = [];
+  const list = [];
+  for (let tries = 0; tries < 400 && placed.length < 16; tries++) {
+    const x = 5 + rnd() * 41, z = 3 + rnd() * 43;
+    if (x < 13 && z < 13) continue;
+    if (placed.some(([px, pz]) => Math.hypot(px - x, pz - z) < 7)) continue;
+    placed.push([x, z]); list.push(...bush(x, z));
+  }
+  B.mirror4(list);
+  // a few trees: trunk + a raised leafy top you can walk under
+  const trees = [[-24, -10], [24, 10], [-10, 26], [10, -26]];
+  for (const [x, z] of trees) { B.add(x, 0, z, 1.6, 6, 1.6, 0x6b4423); B.add(x, 6, z, 7, 2, 7, 0x2f7d32); B.add(x, 8, z, 4, 1.4, 4, 0x3b9a3f); }
+  for (const [x, z, w, d] of [[-34, 0, 2, 12], [34, 0, 2, 12], [0, -34, 12, 2], [0, 34, 12, 2]]) B.add(x, 0, z, w, 1.8, d, 0x8d8f94); // low stone walls
+  return B.finish(9, { sky: 0x8fd0f5, fog: [60, 170], hemi: [0xffffff, 0x6aa84f, 1.8], sun: [0xfff3d6, 2.0], ground: 0x6aa84f, clouds: true });
+}
+const GEN = [genZiggurat, genCanyon, genWarehouse, genFortress, genRooftops, genPit, genCourtyard, genYard, genNeonBox, genMeadow];
 const _maps = {};
 // the pit: a sealed room far under every map where dug-down players fight 1v1
 export const PIT = { x: 0, z: 0, y: -40, half: 5, h: 10 };

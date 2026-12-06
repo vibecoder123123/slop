@@ -781,8 +781,8 @@ function tick() {
 }
 
 // ------------------------------------------------------------------ rooms / websocket
-const FFA_MAPS = [0, 1, 2, 3, 4];
-const DUEL_MAPS = S.MAP_NAMES.map((_, i) => i).filter((i) => i >= 5);
+const FFA_MAPS = [0, 1, 2, 3, 4, 9];
+const DUEL_MAPS = [5, 6, 7, 8];
 const MODES = {
   ffa: { mode: 'ffa', need: 1, maps: FFA_MAPS, roundMs: ROUND_MS, breakMs: BREAK_MS, bots: true, teams: false, tiers: true, target: 0 },
   d1: { mode: 'd1', need: 2, maps: DUEL_MAPS, roundMs: 180000, breakMs: 8000, bots: false, teams: true, tiers: false, target: 7 },
