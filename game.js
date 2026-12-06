@@ -403,7 +403,7 @@ function onMsg(m) {
       addRing(m.x, m.y + 0.1, m.z, m.k === 'p' ? 16 : 10, main, 0.55); if (m.k === 'p') { addRing(m.x, m.y + 1.2, m.z, 12, 0xffffff, 0.4); spawnExplosion(m.x, m.y, m.z); }
       sfx.boom(); const dd = Math.hypot(m.x - me.x, m.z - me.z); if (dd < 30) shake = Math.max(shake, (m.k === 'p' ? 1.4 : 0.6) * (1 - dd / 30)); break;
     }
-    case 'domok': domCd = m.cd; showBanner('DOMAIN EXPANSION', 'void unleashed'); sfx.boom(); shake = Math.max(shake, 0.8); break;
+    case 'domok': domCd = 0; showBanner('DOMAIN EXPANSION', 'void unleashed'); sfx.boom(); shake = Math.max(shake, 0.8); break;
     case 'dug':
       if (m.ug) { ug = true; me.y = -2.5; me.vx = me.vy = me.vz = 0; me.onGround = false; digPing = 0; sfx.boom && sfx.boom(); }
       else { ug = false; me.y = 0; me.vy = 0; me.onGround = true; burstDirt(me.x, me.z, 14); }
@@ -510,6 +510,7 @@ function onSnapshot(m) {
     gseen.add(g[0]);
     let gm = grenadeMeshes.get(g[0]);
     if (!gm) { gm = g[4] === 4 ? domainMesh() : g[4] >= 5 ? orbMesh(g[4]) : g[4] >= 2 ? bombMesh(g[4]) : new THREE.Mesh(g[4] ? windGeo : grenadeGeo, g[4] ? windMat : grenadeMat); scene.add(gm); grenadeMeshes.set(g[0], gm); }
+    if (g[4] === 4) gm.userData.owner = g[5];
     if (g[4] >= 5) spawnBurst(g[1], g[2], g[3], g[4] === 7 ? [0xb36bff, 0xff5ec8] : g[4] === 6 ? [0xff3b4d, 0xff9a5e] : [0x4db8ff, 0x9ad8ff], g[4] === 7 ? 3 : 1, 0.8, g[4] === 7 ? 0.35 : 0.16);
     if (g[4] === 2 || g[4] === 3) { // bombs: point along the fall and leave a smoke trail
       const dx = g[1] - gm.position.x, dy = g[2] - gm.position.y, dz = g[3] - gm.position.z;
@@ -756,7 +757,7 @@ function updateMageFx(dt) {
     gm.scale.setScalar(Math.max(0.02, e)); u.pts.rotation.y += dt * 0.25; u.edge.rotation.y -= dt * 0.12; u.edge.material.opacity = 0.25 + Math.sin(u.t * 3) * 0.1;
   }
   blinkCd -= dt; shockCd -= dt; domCd -= dt; infCd -= dt; orbCd.b -= dt; orbCd.r -= dt; orbCd.p -= dt;
-  if (mageOn && mageHud) { const c = (v, n) => n + (v > 0 ? ' ' + Math.ceil(v) + 's' : ''); mageHud.innerHTML = '🔮 C ' + c(blinkCd, 'BLINK') + ' · F FLY' + (flying ? ' ON' : '') + ' · X ' + c(shockCd, 'SHOCK') + ' · G ' + c(domCd, 'DOMAIN') + '<br>T <span style="color:#4db8ff">' + c(orbCd.b, 'PULL') + '</span> · Y <span style="color:#ff6b7a">' + c(orbCd.r, 'PUSH') + '</span> · U <span style="color:#d9a6ff">' + c(orbCd.p, 'PURPLE') + '</span> · H ' + c(infCd, 'INFINITY'); }
+  if (mageOn && mageHud) mageHud.innerHTML = '🔮 C BLINK · F FLY' + (flying ? ' ON' : '') + ' · X SHOCK · G DOMAIN<br>T <span style="color:#4db8ff">PULL</span> · Y <span style="color:#ff6b7a">PUSH</span> · U <span style="color:#d9a6ff">PURPLE</span> · H INFINITY';
 }
 function setMage(on) {
   mageOn = on; save.mageOn = on; persist();
@@ -771,12 +772,12 @@ function orbMesh(k) {
   g.add(new THREE.Mesh(new THREE.SphereGeometry(sc * 1.7, 16, 12), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.45, depthWrite: false })));
   return g;
 }
-function doOrb(k) { if (!mageReady() || orbCd[k] > 0) return; orbCd[k] = k === 'p' ? 20 : 5; viewBasis(); send({ t: 'orb', k, d: [r3(_f.x), r3(_f.y), r3(_f.z)] }); sfx.firework && sfx.firework(); }
-function doInf() { if (!mageReady() || infCd > 0) return; infCd = 14; send({ t: 'inf' }); notice('♾️ Infinity: nothing touches you', '#6ec8ff'); }
+function doOrb(k) { if (!mageReady() || orbCd[k] > 0) return; orbCd[k] = 0.08; viewBasis(); send({ t: 'orb', k, d: [r3(_f.x), r3(_f.y), r3(_f.z)] }); sfx.firework && sfx.firework(); }
+function doInf() { if (!mageReady() || infCd > 0) return; infCd = 0.08; send({ t: 'inf' }); notice('♾️ Infinity: nothing touches you', '#6ec8ff'); }
 const mageReady = () => mageOn && me.alive && locked && phase === 'active' && stunT <= 0 && !me.pit;
 function toggleFly() { if (!mageReady()) return; flying = !flying; if (flying) { me.vy = Math.max(me.vy, 4); me.onGround = false; } notice(flying ? '🕊️ Flight ON (Space up, Z/V down)' : 'Flight OFF', '#b36bff'); }
-function doBlink() { if (!mageReady() || blinkCd > 0) return; blinkCd = 1.8; viewBasis(); send({ t: 'blink', d: [r3(_f.x), r3(_f.y), r3(_f.z)] }); sfx.firework && sfx.firework(); }
-function doShock() { if (!mageReady() || shockCd > 0) return; shockCd = 6; send({ t: 'shock' }); }
+function doBlink() { if (!mageReady() || blinkCd > 0) return; blinkCd = 0.08; viewBasis(); send({ t: 'blink', d: [r3(_f.x), r3(_f.y), r3(_f.z)] }); sfx.firework && sfx.firework(); }
+function doShock() { if (!mageReady() || shockCd > 0) return; shockCd = 0.08; send({ t: 'shock' }); }
 function doDomain() { if (!mageReady() || domCd > 0) return; send({ t: 'domain' }); }
 let planeOn = false, bombCd = 0, nukeCd = 0, planeSelf = null, planeBank = 0, nukeFlash = 0, planeHud = null;
 function setPlane(on) {
@@ -1423,6 +1424,10 @@ function updateMe(dt) {
     me.vy -= MOVE.GRAV * dt;
   }
   if (planeOn) planeStep(dt); else if (ug) ugStep(dt); else moveAndCollide(me, dt, MAP.boxes);
+  if (stunT <= 0) for (const gm of grenadeMeshes.values()) if (gm.userData && gm.userData.dom && gm.userData.owner !== myId) { // enemy domains are walls
+    const dx = me.x - gm.position.x, dz = me.z - gm.position.z, dy = me.y + 0.9 - (gm.position.y + 1), R = 13.3, h = Math.hypot(dx, dz);
+    if (Math.abs(dy) < R && h < Math.sqrt(R * R - dy * dy)) { const need = Math.sqrt(R * R - dy * dy), ux = h > 0.01 ? dx / h : 1, uz = h > 0.01 ? dz / h : 0; me.x = gm.position.x + ux * need; me.z = gm.position.z + uz * need; me.vx *= 0.3; me.vz *= 0.3; } // enemy domains are walls
+  }
   if (gliding && me.onGround && glideGrace <= 0) endGlide(); // touching down ends the glide
   if (me.y > 36) { me.y = 36; if (me.vy > 0) me.vy = 0; }
   me.x = clamp(me.x, -ARENA + 0.4, ARENA - 0.4); me.z = clamp(me.z, -ARENA + 0.4, ARENA - 0.4);

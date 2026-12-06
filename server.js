@@ -733,7 +733,7 @@ function tick() {
     if (p.boost) fl |= 16;
     ps.push([p.id, r2(p.x), r2(p.y), r2(p.z), r2(p.yaw), r2(p.pitch), Math.ceil(p.hp), Math.ceil(p.shield), p.streak, p.loadout[p.cw === 's' ? 's' : 'p'], fl]);
   }
-  const gs = grenades.map((g) => [g.id, r2(g.x), r2(g.y), r2(g.z), g.wind ? 1 : g.nuke ? 3 : g.bomb ? 2 : g.dom ? 4 : g.orb ? ({ b: 5, r: 6, p: 7 })[g.orb] : 0]);
+  const gs = grenades.map((g) => { const e = [g.id, r2(g.x), r2(g.y), r2(g.z), g.wind ? 1 : g.nuke ? 3 : g.bomb ? 2 : g.dom ? 4 : g.orb ? ({ b: 5, r: 6, p: 7 })[g.orb] : 0]; if (g.dom) e.push(g.owner.id); return e; });
   broadcast({ t: 's', st: t, ps, gs });
   if (rosterDirty && t - lastRoster > 400) sendRoster();
   else if (t - lastRoster > 3000) sendRoster();
@@ -763,7 +763,9 @@ function tick() {
           const now = Date.now();
           const el = Math.min(1, Math.max(0.03, (now - (me.lastSt || now)) / 1000));
           const hd = Math.hypot(nx - me.x, nz - me.z);
-          let bad = hd > (me.ely || me.plane || me.mage ? 70 : S.MOVE.SPRINT * 1.9) * el + 1.2 || Math.abs(ny - me.y) > (me.ely || me.plane || me.mage ? 70 : 40) * el + 1.5 || (!me.ug && S.embedded(nx, ny, nz, boxes, 0.12, m.c ? S.CROUCH_H : 0));
+          let blocked = false;
+          if (!stunned) for (const g of grenades) { if (!g.dom || g.owner === me || ally(g.owner, me)) continue; const cy = g.y + 1; if (Math.hypot(nx - g.x, ny + 0.9 - cy, nz - g.z) < g.r + 0.1 && Math.hypot(me.x - g.x, me.y + 0.9 - cy, me.z - g.z) >= g.r - 0.3) blocked = true; } // the domain is a wall: nobody walks in
+          let bad = blocked || hd > (me.ely || me.plane || me.mage ? 70 : S.MOVE.SPRINT * 1.9) * el + 1.2 || Math.abs(ny - me.y) > (me.ely || me.plane || me.mage ? 70 : 40) * el + 1.5 || (!me.ug && S.embedded(nx, ny, nz, boxes, 0.12, m.c ? S.CROUCH_H : 0));
           if (!bad && hd > 0.4 && !me.ug) { // sweep the path so nobody can hop through a wall between two updates
             const n = Math.ceil(hd / 0.3);
             for (let i = 1; i < n && !bad; i++) { const f = i / n; if (S.embedded(me.x + (nx - me.x) * f, me.y + (ny - me.y) * f, me.z + (nz - me.z) * f, boxes, 0.2, m.c ? S.CROUCH_H : 0)) bad = true; }
@@ -814,7 +816,7 @@ function tick() {
           if (!S.embedded(nx, ny, nz, boxes, 0.12, 0)) { ok = true; break; }
         }
         if (!ok) break;
-        me.blinkAt = t + 1800; me.protUntil = 0;
+        me.blinkAt = t + 80; me.protUntil = 0;
         broadcast({ t: 'blinkfx', x0: r2(me.x), y0: r2(me.y), z0: r2(me.z), x1: r2(nx), y1: r2(ny), z1: r2(nz) });
         me.x = nx; me.y = ny; me.z = nz; me.lastSt = t; me.peakY = ny; me.fall = 0;
         send(me, { t: 'tp', x: r2(nx), y: r2(ny), z: r2(nz) });
@@ -822,7 +824,7 @@ function tick() {
       }
       case 'shock': { // mage: pulse that damages and throws back everyone close
         if (!me.mage || me.state !== 'alive' || phase !== 'active' || me.pit) break;
-        const t = Date.now(); if (t < (me.shockAt || 0) || t < (me.stunUntil || 0)) break; me.shockAt = t + 6000; me.protUntil = 0;
+        const t = Date.now(); if (t < (me.shockAt || 0) || t < (me.stunUntil || 0)) break; me.shockAt = t + 80; me.protUntil = 0;
         const R = 9; broadcast({ t: 'shockfx', x: r2(me.x), y: r2(me.y), z: r2(me.z) });
         for (const q of players.values()) {
           if (q === me || q.state !== 'alive' || q.ug || ally(me, q) || !!q.pit !== !!me.pit) continue;
@@ -837,14 +839,14 @@ function tick() {
       case 'inf': { // mage: infinity, nothing can touch you for a few seconds
         if (!me.mage || me.state !== 'alive' || phase !== 'active') break;
         const t = Date.now(); if (t < (me.infAt || 0) || t < (me.stunUntil || 0)) break;
-        me.infUntil = t + 4000; me.infAt = t + 14000; me.protUntil = 0;
+        me.infUntil = t + 4000; me.infAt = t + 80; me.protUntil = 0;
         break;
       }
       case 'orb': { // mage: b = pull orb, r = push orb, p = big purple orb
         if (!me.mage || me.state !== 'alive' || phase !== 'active' || me.pit) break;
         const k = m.k === 'r' ? 'r' : m.k === 'p' ? 'p' : 'b', t = Date.now(); me.orbAt = me.orbAt || {};
         if (t < (me.orbAt[k] || 0) || t < (me.stunUntil || 0)) break;
-        me.orbAt[k] = t + (k === 'p' ? 20000 : 5000); me.protUntil = 0;
+        me.orbAt[k] = t + 80; me.protUntil = 0;
         let d = (m.d || []).map(Number); if (d.length !== 3 || d.some((v) => !Number.isFinite(v))) break;
         const l = Math.hypot(d[0], d[1], d[2]) || 1; d = d.map((v) => v / l); const sp = k === 'p' ? 17 : 27;
         grenades.push({ id: nextGid++, owner: me, orb: k, x: me.x + d[0] * 1.2, y: me.y + S.P.EYE + d[1] * 1.2, z: me.z + d[2] * 1.2, vx: d[0] * sp, vy: d[1] * sp, vz: d[2] * sp, fuse: k === 'p' ? 4 : 2.2 });
@@ -852,9 +854,9 @@ function tick() {
       }
       case 'domain': { // mage: a black dome that freezes every enemy caught inside for a few seconds
         if (!me.mage || me.state !== 'alive' || phase !== 'active' || me.pit) break;
-        const t = Date.now(); if (t < (me.domAt || 0) || t < (me.stunUntil || 0)) break; me.domAt = t + 40000; me.protUntil = 0;
+        const t = Date.now(); if (t < (me.domAt || 0) || t < (me.stunUntil || 0)) break; me.domAt = t + 80; grenades = grenades.filter((g) => !(g.dom && g.owner === me)); // a new domain replaces your old one me.protUntil = 0;
         grenades.push({ id: nextGid++, owner: me, dom: 1, x: me.x, y: me.y, z: me.z, fuse: 5.5, r: 13 });
-        send(me, { t: 'domok', cd: 40 });
+        send(me, { t: 'domok', cd: 0.08 });
         break;
       }
       case 'dig': { // dig sword: V goes underground / comes back up (and pulls nearby players into the pit)
