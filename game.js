@@ -30,7 +30,7 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x8fd3ff);
 scene.fog = new THREE.Fog(0x8fd3ff, 70, 190);
-const camera = new THREE.PerspectiveCamera(80, 1, 0.05, 400);
+const camera = new THREE.PerspectiveCamera(80, 1, 0.01, 400);
 camera.rotation.order = 'YXZ';
 scene.add(camera);
 const hemi = new THREE.HemisphereLight(0xffffff, 0x7a9a68, 1.7);
@@ -725,9 +725,9 @@ function ugStep(dt) { // moving through the dirt: no walls, just the arena edge
   else { let wx = -Math.sin(me.yaw) * fw + Math.cos(me.yaw) * st, wz = -Math.cos(me.yaw) * fw - Math.sin(me.yaw) * st; const l = Math.hypot(wx, wz); if (l > 1) { wx /= l; wz /= l; } vx = wx * 9; vz = wz * 9; }
   me.vx = vx; me.vz = vz; me.vy = 0; me.x += vx * dt; me.z += vz * dt; me.y = -2.5; me.onGround = false;
 }
-let mySize = Math.min(1.5, Math.max(0.5, Number(save.size) || 1));
+let mySize = Math.min(5, Math.max(0.05, Number(save.size) || 1));
 function setSize(v) {
-  if (!(v >= 0.5 && v <= 1.5)) { notice('/size needs a number from 0.5 to 1.5 (1 = normal)', '#ffd23f'); return; }
+  if (!(v >= 0.05 && v <= 5)) { notice('/size needs a number from 0.05 to 5 (1 = normal)', '#ffd23f'); return; }
   if (v > mySize && me.alive && embedded(me.x, me.y, me.z, MAP.boxes, 0.05, P.H * v)) { notice('No room to grow here', '#ffd23f'); sfx.deny(); return; }
   mySize = Math.round(v * 100) / 100; save.size = mySize; persist(); notice('Size set to ' + mySize + (mySize === 1 ? ' (normal)' : ''), '#7CFC9A');
 }
@@ -743,7 +743,7 @@ function openCmd() {
       else if (e.code === 'Enter' || e.code === 'NumpadEnter') {
         const t = cmdBox.value.trim(); cmdBox.style.display = 'none'; cmdBox.blur(); cmdBox.value = '';
         const mm = /^\/size\s+(-?[0-9]*\.?[0-9]+)$/i.exec(t);
-        if (mm) setSize(parseFloat(mm[1])); else if (/^\/size/i.test(t)) notice('Use /size 0.8 (0.5 to 1.5, 1 = normal)', '#ffd23f');
+        if (mm) setSize(parseFloat(mm[1])); else if (/^\/size/i.test(t)) notice('Use /size 0.8 (0.05 to 5, 1 = normal)', '#ffd23f');
         try { const r = canvas.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch {}
       }
     });

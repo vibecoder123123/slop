@@ -769,10 +769,10 @@ function tick() {
           const hd = Math.hypot(nx - me.x, nz - me.z);
           let blocked = false;
           if (!stunned) for (const g of grenades) { if (!g.dom || g.owner === me || ally(g.owner, me)) continue; const cy = g.y + 1; if (Math.hypot(nx - g.x, ny + 0.9 - cy, nz - g.z) < g.r + 0.1 && Math.hypot(me.x - g.x, me.y + 0.9 - cy, me.z - g.z) >= g.r - 0.3) blocked = true; } // the domain is a wall: nobody walks in
-          let bad = blocked || hd > (me.ely || me.plane || me.mage ? 70 : S.MOVE.SPRINT * 1.9) * el + 1.2 || Math.abs(ny - me.y) > (me.ely || me.plane || me.mage ? 70 : 40) * el + 1.5 || (!me.ug && S.embedded(nx, ny, nz, boxes, 0.12, (m.c ? S.CROUCH_H : (clamp(Number(m.sz) || 1, 0.5, 1.5) !== 1 ? S.P.H : 0)) * clamp(Number(m.sz) || 1, 0.5, 1.5)));
+          let bad = blocked || hd > (me.ely || me.plane || me.mage ? 70 : S.MOVE.SPRINT * 1.9) * el + 1.2 || Math.abs(ny - me.y) > (me.ely || me.plane || me.mage ? 70 : 40) * el + 1.5 || (!me.ug && S.embedded(nx, ny, nz, boxes, 0.12, (m.c ? S.CROUCH_H : (clamp(Number(m.sz) || 1, 0.05, 5) !== 1 ? S.P.H : 0)) * clamp(Number(m.sz) || 1, 0.05, 5)));
           if (!bad && hd > 0.4 && !me.ug) { // sweep the path so nobody can hop through a wall between two updates
             const n = Math.ceil(hd / 0.3);
-            for (let i = 1; i < n && !bad; i++) { const f = i / n; if (S.embedded(me.x + (nx - me.x) * f, me.y + (ny - me.y) * f, me.z + (nz - me.z) * f, boxes, 0.2, m.c ? S.CROUCH_H * clamp(Number(m.sz) || 1, 0.5, 1.5) : 0)) bad = true; }
+            for (let i = 1; i < n && !bad; i++) { const f = i / n; if (S.embedded(me.x + (nx - me.x) * f, me.y + (ny - me.y) * f, me.z + (nz - me.z) * f, boxes, 0.2, m.c ? S.CROUCH_H * clamp(Number(m.sz) || 1, 0.05, 5) : 0)) bad = true; }
           }
           me.lastSt = now;
           if (bad) { send(me, { t: 'tp', x: me.x, y: me.y, z: me.z }); break; }
@@ -784,7 +784,7 @@ function tick() {
           else if (ny > me.peakY) me.peakY = ny;
           me.fall = Math.max(0, me.peakY - ny);
           me.x = nx; me.y = ny; me.z = nz;
-          me.pfly = me.plane && m.pl ? 1 : 0; me.fly = me.mage && m.fy ? 1 : 0; me.size = clamp(Number(m.sz) || 1, 0.5, 1.5); me.crouch = m.c ? 1 : 0; me.glide = me.ely && m.g ? 1 : 0; me.boost = me.glide && m.b ? 1 : 0;
+          me.pfly = me.plane && m.pl ? 1 : 0; me.fly = me.mage && m.fy ? 1 : 0; me.size = clamp(Number(m.sz) || 1, 0.05, 5); me.crouch = m.c ? 1 : 0; me.glide = me.ely && m.g ? 1 : 0; me.boost = me.glide && m.b ? 1 : 0;
           me.yaw = Number(m.yaw) || 0; me.pitch = clamp(Number(m.pitch) || 0, -1.6, 1.6);
           me.cw = m.w === 's' ? 's' : 'p'; }
         break;
