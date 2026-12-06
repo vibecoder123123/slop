@@ -134,7 +134,7 @@ export function makePlayerModel(shirt, pants) {
   legL.add(box(0.33, 0.75, 0.33, lambert(pants), 0, -0.375, 0));
   legR.add(box(0.33, 0.75, 0.33, lambert(pants), 0, -0.375, 0));
   group.add(legL, legR);
-  group.add(box(0.7, 0.65, 0.36, lambert(shirt), 0, 1.075, 0));
+  const torso = box(0.7, 0.65, 0.36, lambert(shirt), 0, 1.075, 0); group.add(torso);
   // head with face on its -Z side
   const headMats = [skin, skin, skin, skin, skin, new THREE.MeshLambertMaterial({ map: _face })];
   const headPivot = new THREE.Group(); headPivot.position.set(0, 1.4, 0);
@@ -166,7 +166,13 @@ export function makePlayerModel(shirt, pants) {
     wings.add(w);
   }
   group.add(wings);
-  const api = { group, legL, legR, armL, armR, headPivot, hand, outline, bubble, shieldMesh, wings, gun: null, gunId: '', colors: [shirt, pants, 0xf5cd30] };
+  const plane = makePlane(shirt); plane.visible = false; plane.position.y = 0.9; group.add(plane);
+  const api = { group, legL, legR, armL, armR, headPivot, hand, outline, bubble, shieldMesh, wings, plane, torso, gun: null, gunId: '', colors: [shirt, pants, 0xf5cd30] };
+  api.setPlane = (on) => { // plane mode: swap the little person for a plane
+    if (api.isPlane === on) return; api.isPlane = on;
+    plane.visible = on; for (const o of [torso, legL, legR, armL, armR, headPivot]) o.visible = !on;
+    if (on) wings.visible = false;
+  };
   api.setGun = (id, def) => {
     if (api.gunId === id) return;
     api.gunId = id;
@@ -200,4 +206,20 @@ export function updateTag(t, name, hp, streak, col = '#fff') {
   x.fillRect(40, 38, 176 * f, 10);
   if (streak >= 3) { x.font = 'bold 22px Arial'; x.textAlign = 'left'; x.fillStyle = '#ff9f0a'; x.strokeText('🔥' + streak, 222, 50); x.fillText('🔥' + streak, 222, 50); }
   t.tex.needsUpdate = true;
+}
+
+// blocky bomber plane (nose points along +Z); used for the boom mode in third person and for other players' view
+export function makePlane(color = 0x5a7fa8) {
+  const g = new THREE.Group(), body = lambert(color), dark = lambert(0x2b3440), red = lambert(0xd9352b);
+  g.add(box(0.9, 0.9, 4.4, body, 0, 0, 0));                 // fuselage
+  g.add(box(0.7, 0.6, 0.9, dark, 0, 0.1, 2.5));             // nose
+  g.add(box(0.5, 0.45, 0.5, lambert(0x9fd3ff), 0, 0.6, 0.7)); // cockpit
+  g.add(box(7.4, 0.14, 1.5, body, 0, -0.05, 0.2));          // main wings
+  g.add(box(7.4, 0.15, 0.35, red, 0, -0.04, -0.35));        // wing stripe
+  g.add(box(2.6, 0.12, 0.9, body, 0, 0.05, -1.9));          // tail wings
+  g.add(box(0.12, 1.0, 0.9, red, 0, 0.7, -1.9));            // fin
+  g.add(box(0.14, 0.14, 0.14, dark, 0, 0, 2.95));           // prop hub
+  const prop = box(1.7, 0.14, 0.1, dark, 0, 0, 3.0); prop.userData.prop = true; g.add(prop);
+  g.userData.prop = prop;
+  return g;
 }

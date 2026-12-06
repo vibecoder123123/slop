@@ -43,10 +43,13 @@ const server = http.createServer((req, res) => {
   });
 });
 
-const SECRET_CODE = String(process.env.SECRET_CODE || 'ningle').toLowerCase();
+// secret codes are stored only as hashes so they can't be read from the source (env SECRET_CODE / CHUD_CODE / ELY_CODE / PLANE_CODE can override)
+const hashOf = (envName, def) => (process.env[envName] ? S.codeHash(process.env[envName]) : def);
+const SECRET_CODE = hashOf('SECRET_CODE', 'l9128uvnu1');
 const BUILD_ID = String(Date.now()); // changes every deploy; clients with an old page reload themselves
-const CHUD_CODE = String(process.env.CHUD_CODE || 'imtuff').toLowerCase(); // secret one-tap CHUD cannon
-const ELY_CODE = String(process.env.ELY_CODE || 'ningley').toLowerCase(); // toggles the elytra (works with any weapon)
+const CHUD_CODE = hashOf('CHUD_CODE', 'u45sjzwo4a');
+const ELY_CODE = hashOf('ELY_CODE', '1ix4wit70hf');
+const PLANE_CODE = hashOf('PLANE_CODE', 'i0endzx5su');
 
 function send(p, obj) {
   if (p.ws && p.ws.readyState === 1) p.ws.send(JSON.stringify(obj));
@@ -171,12 +174,12 @@ function deploy(p, loadout) {
   if (phase !== 'active' || p.state !== 'lobby' || t < p.respawnAt) { send(p, { t: 'denied', why: phase !== 'active' ? 'break' : 'wait' }); return; }
   p.loadout = S.sanitizeLoadout(loadout || p.loadout);
   const sp = process.env.TEST_FIXED_SPAWN ? { x: spawns[0].x + (p.id % 2) * 2, z: spawns[0].z } : pickSpawn(p); // TEST_FIXED_SPAWN is for automated tests only
-  p.x = sp.x; p.y = 0; p.z = sp.z;
+  p.x = sp.x; p.y = p.plane ? 22 : 0; p.z = sp.z; // plane mode starts in the air
   p.yaw = Math.atan2(p.x, p.z); p.pitch = 0;
   p.state = 'alive'; p.hp = S.MAX_HP; p.shield = 0; p.shieldExp = 0; p.deployed = true;
   p.peakY = 0; p.fall = 0; p.cw = 'p'; p.itemCd = [0, 0]; p.adrenUntil = 0; p.protUntil = t + S.SPAWN_PROTECT_MS; p.hist = [];
   p.lastShot = { p: 0, s: 0 };
-  send(p, { t: 'spawn', x: r2(p.x), y: 0, z: r2(p.z), yaw: p.yaw, prot: S.SPAWN_PROTECT_MS });
+  send(p, { t: 'spawn', x: r2(p.x), y: r2(p.y), z: r2(p.z), yaw: p.yaw, prot: S.SPAWN_PROTECT_MS });
   rosterDirty = true;
 }
 
@@ -262,7 +265,7 @@ function rewind(q, ts) {
 }
 
 function handleShoot(p, m) {
-  if (p.state !== 'alive' || phase !== 'active' || p.secret) return; // secret mode = no gun, melee only
+  if (p.state !== 'alive' || phase !== 'active' || p.secret || (p.plane && p.pfly)) return; // secret mode = no gun, melee only; planes only drop bombs
   const key = m.s === 's' ? 's' : 'p';
   const wid = p.chud ? 'chud' : p.loadout[key];
   const w = p.chud ? S.CHUD_GUN : S.WEAPONS[wid];
@@ -297,7 +300,7 @@ function handleShoot(p, m) {
         const cx = pos[0] - o[0], cy = pos[1] + 0.9 - o[1], cz = pos[2] - o[2];
         const tt = cx * dx + cy * dy + cz * dz;
         h = tt > 0 && Math.hypot(cx - dx * tt, cy - dy * tt, cz - dz * tt) <= S.CHUD_RADIUS ? { t: tt, head: false } : null;
-      } else h = S.hitPlayer(o[0], o[1], o[2], dx, dy, dz, pos[0], pos[1], pos[2], q.crouch ? 0.75 : 1);
+      } else h = S.hitPlayer(o[0], o[1], o[2], dx, dy, dz, pos[0], pos[1], pos[2], q.crouch ? 0.64 : 1);
       if (h && h.t < bt) { bt = h.t; best = { q, head: h.head }; }
     }
     if (best) {
@@ -338,6 +341,14 @@ function stepGrenades(dt) {
   const keep = [];
   for (const g of grenades) {
     g.fuse -= dt;
+    if (g.bomb) { // plane bombs fall under gravity and blow up on the first thing they touch
+      g.vy -= 30 * dt;
+      g.x += g.vx * dt; g.y += g.vy * dt; g.z += g.vz * dt;
+      let hit = g.fuse <= 0 || g.y <= 0.1;
+      if (!hit) for (const b of boxes) { if (g.x > b.minx && g.x < b.maxx && g.y > b.miny && g.y < b.maxy && g.z > b.minz && g.z < b.maxz) { hit = true; break; } }
+      if (hit) bombBlast(g); else keep.push(g);
+      continue;
+    }
     if (g.wind) { // flies straight, bursts on anything solid or when it reaches a player
       const stepx = g.vx * dt, stepy = g.vy * dt, stepz = g.vz * dt;
       g.x += stepx; g.y += stepy; g.z += stepz;
@@ -352,6 +363,17 @@ function stepGrenades(dt) {
     keep.push(g);
   }
   grenades = keep;
+}
+function bombBlast(g) {
+  const nuke = !!g.nuke, R = nuke ? 32 : 7, D = nuke ? 600 : 90;
+  broadcast({ t: 'boom', x: r2(g.x), y: r2(Math.max(0.2, g.y)), z: r2(g.z), r: R, nuke: nuke ? 1 : 0 });
+  for (const q of players.values()) {
+    if (q.state !== 'alive' || q === g.owner) continue;
+    const d = Math.hypot(q.x - g.x, q.y + 0.9 - g.y, q.z - g.z);
+    if (d >= R) continue;
+    if (!nuke && d > 0.4 && S.rayWorld(boxes, g.x, Math.max(0.3, g.y), g.z, (q.x - g.x) / d, (q.y + 0.9 - Math.max(0.3, g.y)) / d, (q.z - g.z) / d, d - 0.2) >= 0) continue; // bombs are blocked by cover, the nuke is not
+    damage(q, g.owner, D * (1 - (nuke ? d * 0.6 : d) / (nuke ? R : R)), false, nuke ? 'nuke' : 'bomb');
+  }
 }
 function explode(g) {
   const it = S.ITEMS.grenade;
@@ -603,11 +625,12 @@ function tick() {
     if (t < p.adrenUntil) fl |= 2;
     if (t < p.protUntil) fl |= 4;
     if (p.glide) fl |= 8;
+    if (p.pfly) fl |= 64;
     if (p.crouch) fl |= 32;
     if (p.boost) fl |= 16;
     ps.push([p.id, r2(p.x), r2(p.y), r2(p.z), r2(p.yaw), r2(p.pitch), Math.ceil(p.hp), Math.ceil(p.shield), p.streak, p.loadout[p.cw === 's' ? 's' : 'p'], fl]);
   }
-  const gs = grenades.map((g) => [g.id, r2(g.x), r2(g.y), r2(g.z), g.wind ? 1 : 0]);
+  const gs = grenades.map((g) => [g.id, r2(g.x), r2(g.y), r2(g.z), g.wind ? 1 : g.nuke ? 3 : g.bomb ? 2 : 0]);
   broadcast({ t: 's', st: t, ps, gs });
   if (rosterDirty && t - lastRoster > 400) sendRoster();
   else if (t - lastRoster > 3000) sendRoster();
@@ -635,10 +658,10 @@ function tick() {
           const now = Date.now();
           const el = Math.min(1, Math.max(0.03, (now - (me.lastSt || now)) / 1000));
           const hd = Math.hypot(nx - me.x, nz - me.z);
-          let bad = hd > (me.ely ? 70 : S.MOVE.SPRINT * 1.9) * el + 1.2 || Math.abs(ny - me.y) > (me.ely ? 70 : 40) * el + 1.5 || S.embedded(nx, ny, nz, boxes);
+          let bad = hd > (me.ely || me.plane ? 70 : S.MOVE.SPRINT * 1.9) * el + 1.2 || Math.abs(ny - me.y) > (me.ely || me.plane ? 70 : 40) * el + 1.5 || S.embedded(nx, ny, nz, boxes, 0.12, m.c ? S.CROUCH_H : 0);
           if (!bad && hd > 0.4) { // sweep the path so nobody can hop through a wall between two updates
             const n = Math.ceil(hd / 0.3);
-            for (let i = 1; i < n && !bad; i++) { const f = i / n; if (S.embedded(me.x + (nx - me.x) * f, me.y + (ny - me.y) * f, me.z + (nz - me.z) * f, boxes, 0.2)) bad = true; }
+            for (let i = 1; i < n && !bad; i++) { const f = i / n; if (S.embedded(me.x + (nx - me.x) * f, me.y + (ny - me.y) * f, me.z + (nz - me.z) * f, boxes, 0.2, m.c ? S.CROUCH_H : 0)) bad = true; }
           }
           me.lastSt = now;
           if (bad) { send(me, { t: 'tp', x: me.x, y: me.y, z: me.z }); break; }
@@ -650,12 +673,23 @@ function tick() {
           else if (ny > me.peakY) me.peakY = ny;
           me.fall = Math.max(0, me.peakY - ny);
           me.x = nx; me.y = ny; me.z = nz;
-          me.crouch = m.c ? 1 : 0; me.glide = me.ely && m.g ? 1 : 0; me.boost = me.glide && m.b ? 1 : 0;
+          me.pfly = me.plane && m.pl ? 1 : 0; me.crouch = m.c ? 1 : 0; me.glide = me.ely && m.g ? 1 : 0; me.boost = me.glide && m.b ? 1 : 0;
           me.yaw = Number(m.yaw) || 0; me.pitch = clamp(Number(m.pitch) || 0, -1.6, 1.6);
           me.cw = m.w === 's' ? 's' : 'p'; }
         break;
       case 'shoot': handleShoot(me, m); break;
       case 'item': handleItem(me, m); break;
+      case 'bomb': { // plane mode: B = bomb, N = nuke
+        if (!me.plane || !me.pfly || me.state !== 'alive' || phase !== 'active') break;
+        const t = Date.now(), nuke = m.k === 'n';
+        if (t < (nuke ? me.nukeAt || 0 : me.bombAt || 0)) break;
+        if (nuke) me.nukeAt = t + 25000; else me.bombAt = t + 350;
+        let d = (m.d || []).map(Number); if (d.length !== 3 || d.some((v) => !Number.isFinite(v))) d = [0, 0, -1];
+        const l = Math.hypot(d[0], d[1], d[2]) || 1;
+        grenades.push({ id: nextGid++, owner: me, bomb: 1, nuke: nuke ? 1 : 0, x: me.x, y: me.y - 0.8, z: me.z, vx: d[0] / l * 16, vy: Math.min(0, d[1] / l * 16) - 2, vz: d[2] / l * 16, fuse: 20 });
+        send(me, { t: 'bombok', k: nuke ? 'n' : 'b', cd: nuke ? 25 : 0.35 });
+        break;
+      }
       case 'melee': handleMelee(me, m); break;
       case 'wind': handleWind(me, m); break;
       case 'team': { // host moves a player to the other team (swaps with someone if that team is full)
@@ -668,7 +702,7 @@ function tick() {
         rosterDirty = true; broadcast({ t: 'phase', phase, endsAt: phaseEnds, ...mapInfo() });
         break;
       }
-      case 'code': if (String(m.c || '').trim().toLowerCase() === CHUD_CODE) { me.chud = typeof m.set === 'boolean' ? m.set : !me.chud; send(me, { t: 'unlocked', on: me.chud ? 1 : 0, chud: 1 }); } else if (String(m.c || '').trim().toLowerCase() === ELY_CODE) { me.ely = typeof m.set === 'boolean' ? m.set : !me.ely; if (!me.ely) me.glide = me.boost = 0; send(me, { t: 'unlocked', on: me.ely ? 1 : 0, ely: 1 }); } else if (String(m.c || '').trim().toLowerCase() === SECRET_CODE) { me.secret = typeof m.set === 'boolean' ? m.set : !me.secret; send(me, { t: 'unlocked', on: me.secret ? 1 : 0 }); } else send(me, { t: 'badcode' }); break; // entering the code toggles secret mode on/off
+      case 'code': if (S.codeHash(m.c || '') === PLANE_CODE) { me.plane = typeof m.set === 'boolean' ? m.set : !me.plane; if (!me.plane) me.pfly = 0; send(me, { t: 'unlocked', on: me.plane ? 1 : 0, plane: 1 }); } else if (S.codeHash(m.c || '') === CHUD_CODE) { me.chud = typeof m.set === 'boolean' ? m.set : !me.chud; send(me, { t: 'unlocked', on: me.chud ? 1 : 0, chud: 1 }); } else if (S.codeHash(m.c || '') === ELY_CODE) { me.ely = typeof m.set === 'boolean' ? m.set : !me.ely; if (!me.ely) me.glide = me.boost = 0; send(me, { t: 'unlocked', on: me.ely ? 1 : 0, ely: 1 }); } else if (S.codeHash(m.c || '') === SECRET_CODE) { me.secret = typeof m.set === 'boolean' ? m.set : !me.secret; send(me, { t: 'unlocked', on: me.secret ? 1 : 0 }); } else send(me, { t: 'badcode' }); break; // entering the code toggles secret mode on/off
       case 'ping': send(me, { t: 'pong', c: m.c }); break;
     }
   }

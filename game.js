@@ -1,8 +1,8 @@
 // game.js — Block Kills client
 import * as THREE from '/three/three.module.min.js';
-import { WEAPONS, ITEMS, TIERS, tierFor, P, MOVE, ARENA, MAX_HP, PRIMARIES, SECONDARIES, getMap, getLighting, MAP_NAMES, moveAndCollide, rayWorld, sanitizeLoadout, ELY, elytraTick, CHUD_GUN, grenadePath } from '/shared.js';
+import { WEAPONS, ITEMS, TIERS, tierFor, P, MOVE, ARENA, MAX_HP, PRIMARIES, SECONDARIES, getMap, getLighting, MAP_NAMES, moveAndCollide, rayWorld, sanitizeLoadout, ELY, elytraTick, CHUD_GUN, grenadePath, codeHash, CROUCH_H, CROUCH_EYE, embedded } from '/shared.js';
 import { initAudio, sfx, toggleMute } from '/audio.js';
-import { makePlayerModel, makeGunModel, makeTag, updateTag, lambert } from '/models.js';
+import { makePlayerModel, makeGunModel, makeTag, updateTag, lambert, makePlane } from '/models.js';
 
 const $ = (id) => document.getElementById(id);
 const QS = new URLSearchParams(location.search);
@@ -213,8 +213,10 @@ function updateRemotes(dt) {
     e.model.outline.visible = radar;
     e.model.bubble.visible = !!(e.fl & 4);
     e.model.shieldMesh.visible = !!(e.fl & 1);
-    e.model.wings.visible = !!(e.fl & 8);
-    e.model.group.scale.y = e.fl & 32 ? 0.75 : 1;
+    e.model.wings.visible = !!(e.fl & 8) && !(e.fl & 64);
+    e.model.setPlane(!!(e.fl & 64));
+    if (e.fl & 64) { const bk = Math.max(-0.7, Math.min(0.7, ((s.yaw - (e.pyaw === undefined ? s.yaw : e.pyaw)) * -6))); e.bank = (e.bank || 0) + (bk - (e.bank || 0)) * Math.min(1, dt * 6); e.pyaw = s.yaw; e.model.plane.rotation.set(-s.pitch, Math.PI, e.bank, 'YXZ'); }
+    e.model.group.scale.y = e.fl & 32 ? 0.64 : 1;
     if (e.fl & 16) { e.fwT = (e.fwT || 0) - dt; if (e.fwT <= 0) { e.fwT = 0.05; spawnBurst(s.x, s.y + 1.1, s.z, [0xffd23f, 0xff7a3d, 0xdddddd], 2, 2.5, 0.14); } }
     const info = roster.get(e.id);
     updateTag(e.tag, info ? info.name : '...', e.hp + e.sh * 0.0, e.streak, info && myTeam >= 0 && info.team >= 0 ? (info.team === myTeam ? '#5dff7a' : '#ff6b5a') : '#fff');
@@ -282,6 +284,10 @@ const grenadeGeo = new THREE.SphereGeometry(0.15, 8, 6);
 const grenadeMat = new THREE.MeshLambertMaterial({ color: 0x2f4f2f });
 const windGeo = new THREE.IcosahedronGeometry(0.22, 0);
 const windMat = new THREE.MeshBasicMaterial({ color: 0xcdf3ff });
+function bombMesh(k) {
+  const nuke = k === 3, m = new THREE.Mesh(new THREE.CylinderGeometry(nuke ? 0.5 : 0.17, nuke ? 0.5 : 0.17, nuke ? 1.9 : 0.75, 10), nuke ? new THREE.MeshBasicMaterial({ color: 0xff9a1f }) : new THREE.MeshLambertMaterial({ color: 0x2a2f36 }));
+  return m;
+}
 
 // ------------------------------------------------------------------ viewmodel
 const vm = new THREE.Group();
@@ -329,6 +335,7 @@ function connect() {
     if (save.code && save.secretOn) send({ t: 'code', c: save.code, set: true });
     if (save.chudCode && save.chudOn) send({ t: 'code', c: save.chudCode, set: true });
     if (save.elyCode && save.elyOn) send({ t: 'code', c: save.elyCode, set: true });
+    if (save.planeCode && save.planeOn) send({ t: 'code', c: save.planeCode, set: true });
   };
   ws.onmessage = (ev) => { let m; try { m = JSON.parse(ev.data); } catch { return; } onMsg(m); };
   const hostName = wsUrl().replace(/^wss?:\/\//, '').split('/')[0];
@@ -381,7 +388,16 @@ function onMsg(m) {
     case 'tier': showBanner(m.at + ' KILL STREAK', m.name.toUpperCase() + ' unlocked'); sfx.tier(); break;
     case 'fx': onFx(m); break;
     case 'boom': onBoom(m); break;
+    case 'bombok': if (m.k === 'n') nukeCd = m.cd; else bombCd = m.cd; break;
     case 'unlocked':
+      if (m.plane) {
+        setPlane(!!m.on);
+        if (pendingCode) {
+          if (m.on) save.planeCode = pendingCode; persist(); pendingCode = '';
+          notice(m.on ? '✈️ Bomber ON: C bomb · F nuke' : '✈️ Bomber OFF', m.on ? '#7CFC9A' : '#ffd23f');
+          $('codeMsg').textContent = m.on ? '✅ BOMBER ON: C bomb · F nuke (enter code again to switch off)' : '✈️ Bomber OFF (enter code again to switch on)';
+        } break;
+      }
       if (m.chud) {
         setChud(!!m.on);
         if (pendingCode) {
@@ -403,7 +419,7 @@ function onMsg(m) {
         notice(m.on ? '🔓 Secret mode ON: Spear [V] · Mace [X] · Wind Charges [C]' : '🔫 Secret mode OFF: gun back', m.on ? '#7CFC9A' : '#ffd23f');
         $('codeMsg').textContent = m.on ? '✅ ON: V spear · X mace · C wind (enter code again to switch off)' : '🔫 OFF (enter code again to switch on)';
       } break;
-    case 'badcode': if (pendingCode) { pendingCode = ''; $('codeMsg').textContent = '❌ Wrong code'; sfx.deny(); } else { save.code = ''; save.secretOn = false; save.elyCode = ''; save.elyOn = false; save.chudCode = ''; save.chudOn = false; persist(); } break;
+    case 'badcode': if (pendingCode) { pendingCode = ''; $('codeMsg').textContent = '❌ Wrong code'; sfx.deny(); } else { save.code = ''; save.secretOn = false; save.elyCode = ''; save.elyOn = false; save.chudCode = ''; save.chudOn = false; save.planeCode = ''; save.planeOn = false; persist(); } break;
     case 'kb': me.vx += m.vx; me.vz += m.vz; me.vy = m.vy; me.onGround = false; kbT = 0.7; break;
     case 'wburst': onWindBurst(m); break;
     case 'teamSet': myTeam = m.team; renderTeams(); break;
@@ -441,7 +457,7 @@ function onSnapshot(m) {
   for (const g of m.gs) {
     gseen.add(g[0]);
     let gm = grenadeMeshes.get(g[0]);
-    if (!gm) { gm = new THREE.Mesh(g[4] ? windGeo : grenadeGeo, g[4] ? windMat : grenadeMat); scene.add(gm); grenadeMeshes.set(g[0], gm); }
+    if (!gm) { gm = g[4] >= 2 ? bombMesh(g[4]) : new THREE.Mesh(g[4] ? windGeo : grenadeGeo, g[4] ? windMat : grenadeMat); scene.add(gm); grenadeMeshes.set(g[0], gm); }
     gm.position.set(g[1], g[2], g[3]);
   }
   for (const [id, gm] of grenadeMeshes) if (!gseen.has(id)) { scene.remove(gm); grenadeMeshes.delete(id); }
@@ -518,7 +534,7 @@ function onHurt(m) {
 function onKillFeed(m) {
   const feed = $('killfeed');
   const d = document.createElement('div');
-  const wname = m.w === 'grenade' ? '💣' : m.w === 'spear' ? '🔱 Spear' : m.w === 'mace' ? '🔨 Mace' : m.w === 'wind' ? '🌀 Wind' : (WEAPONS[m.w] ? WEAPONS[m.w].name : '');
+  const wname = m.w === 'grenade' ? '💣' : m.w === 'spear' ? '🔱 Spear' : m.w === 'mace' ? '🔨 Mace' : m.w === 'wind' ? '🌀 Wind' : m.w === 'bomb' ? '✈️ Bomb' : m.w === 'nuke' ? '☢️ Nuke' : (WEAPONS[m.w] ? WEAPONS[m.w].name : '');
   d.textContent = m.self ? m.vn + ' blew themselves up' : m.kn + '  [' + wname + ']' + (m.hs ? ' 🎯' : '') + '  ' + m.vn + (m.ks >= 3 ? '   🔥' + m.ks : '');
   if (m.k === myId || m.v === myId) d.className = 'me';
   feed.appendChild(d);
@@ -550,7 +566,7 @@ function onFx(m) {
   if (w && dist < 90) sfx.shot(w.kind, clamp(1 - dist / 90, 0.05, 0.7));
 }
 
-// ------------------------------------------------------------------ CHUD cannon (code "imtuff"): one tap, giant sign
+// ------------------------------------------------------------------ CHUD cannon : one tap, giant sign
 function setChud(on) { chudOn = on; save.chudOn = on; persist(); if (on) { ads = false; reloading = false; } }
 let chudTex = null; const chudSigns = [];
 function spawnChud(sx, sy, sz, ex, ey, ez) {
@@ -578,7 +594,35 @@ function updateChud(dt) {
   }
 }
 
-// ------------------------------------------------------------------ elytra (code "ningley"): Space in the air = glide, F = infinite fireworks
+// ------------------------------------------------------------------ elytra : Space in the air = glide, F = infinite fireworks
+const flashEl = (() => { const d = document.createElement('div'); d.style.cssText = 'position:fixed;inset:0;background:#fff;opacity:0;pointer-events:none;z-index:15'; document.body.appendChild(d); return d; })();
+let planeOn = false, bombCd = 0, nukeCd = 0, planeSelf = null, planeBank = 0, nukeFlash = 0, planeHud = null;
+function setPlane(on) {
+  planeOn = on; save.planeOn = on; persist();
+  if (on) { endGlide(); crouching = false; me.h = 0; crouchK = 0; if (!planeSelf) { planeSelf = makePlane(0x5a7fa8); scene.add(planeSelf); } }
+  if (planeSelf) planeSelf.visible = on;
+  if (!planeHud) { planeHud = document.createElement('div'); planeHud.style.cssText = 'position:fixed;left:50%;bottom:70px;transform:translateX(-50%);padding:6px 14px;background:rgba(0,0,0,.55);color:#fff;font:700 15px system-ui,sans-serif;border-radius:8px;z-index:20;display:none;letter-spacing:.5px'; document.body.appendChild(planeHud); }
+  planeHud.style.display = on ? 'block' : 'none';
+}
+function dropBomb() { if (!planeOn || !me.alive || !locked || bombCd > 0 || phase !== 'active') return; bombCd = 0.35; viewBasis(); send({ t: 'bomb', k: 'b', d: [r3(_f.x), r3(_f.y), r3(_f.z)] }); sfx.firework && sfx.firework(); }
+function dropNuke() { if (!planeOn || !me.alive || !locked || nukeCd > 0 || phase !== 'active') return; nukeCd = 25; viewBasis(); send({ t: 'bomb', k: 'n', d: [r3(_f.x), r3(_f.y), r3(_f.z)] }); }
+function planeStep(dt) {
+  me.pitch = clamp(me.pitch, -1.0, 1.0);
+  const fw = locked ? (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0) : 0, st = locked ? (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0) : 0;
+  me.yaw -= st * 1.1 * dt;
+  const sp = 26 + fw * 10;
+  const cp = Math.cos(me.pitch), dx = -Math.sin(me.yaw) * cp, dy = Math.sin(me.pitch), dz = -Math.cos(me.yaw) * cp;
+  const n = Math.max(1, Math.ceil(sp * dt / 0.5)), sx = dx * sp * dt / n, sy = dy * sp * dt / n, sz = dz * sp * dt / n;
+  for (let i = 0; i < n; i++) { // step in small pieces, sliding along anything solid
+    if (!embedded(me.x + sx, me.y, me.z, MAP.boxes, 0.1, 0)) me.x += sx;
+    if (!embedded(me.x, me.y + sy, me.z, MAP.boxes, 0.1, 0)) me.y += sy;
+    if (!embedded(me.x, me.y, me.z + sz, MAP.boxes, 0.1, 0)) me.z += sz;
+  }
+  if (me.y < 1.2) me.y = 1.2;
+  me.vx = dx * sp; me.vy = dy * sp; me.vz = dz * sp; me.onGround = false;
+  planeBank += (-st * 0.6 - planeBank) * Math.min(1, dt * 6);
+  if (keys.KeyC && locked) dropBomb();
+}
 let elyOn = false, gliding = false, glideAcc = 0, glideGrace = 0, fwCd = 0, fwTrailT = 0;
 const ev = { x: 0, y: 0, z: 0 }, fws = []; // ev = velocity in Minecraft units (blocks/tick); fws = remaining ticks of each active firework
 function setEly(on) {
@@ -616,7 +660,7 @@ function glidePhys(dt) {
   me.vx = ev.x * K; me.vy = ev.y * K; me.vz = ev.z * K;
 }
 
-// ------------------------------------------------------------------ secret gear (code "ningle"): spear [V], mace [X], wind charge [C]
+// ------------------------------------------------------------------ secret gear : spear [V], mace [X], wind charge [C]
 let secretOn = false, pendingCode = '', kbT = 0;
 function setSecret(on) {
   secretOn = on; save.secretOn = on; persist();
@@ -723,7 +767,15 @@ function onBoom(m) {
   spawnExplosion(m.x, m.y, m.z);
   const d = Math.hypot(m.x - me.x, m.y - me.y, m.z - me.z);
   sfx.boom();
-  if (d < 25) shake = Math.max(shake, 0.5 * (1 - d / 25));
+  if (m.nuke) {
+    for (let i = 0; i < 14; i++) spawnExplosion(m.x + (Math.random() - 0.5) * 30, m.y + Math.random() * 8, m.z + (Math.random() - 0.5) * 30);
+    setTimeout(() => sfx.boom(), 150); setTimeout(() => sfx.boom(), 320);
+    shake = Math.max(shake, 2.2 * Math.max(0.25, 1 - d / 120));
+    nukeFlash = 1;
+  } else if (m.r) {
+    for (let i = 0; i < 3; i++) spawnExplosion(m.x + (Math.random() - 0.5) * 5, m.y + Math.random() * 2, m.z + (Math.random() - 0.5) * 5);
+    if (d < 40) shake = Math.max(shake, 0.9 * (1 - d / 40));
+  } else if (d < 25) shake = Math.max(shake, 0.5 * (1 - d / 25));
 }
 
 // ------------------------------------------------------------------ HUD helpers
@@ -1016,8 +1068,8 @@ document.addEventListener('keydown', (e) => {
   else if (e.code === 'KeyQ') useItem(0);
   else if (e.code === 'KeyV' && !e.repeat) doMelee('spear');
   else if (e.code === 'KeyX' && !e.repeat) doMelee('mace');
-  else if (e.code === 'KeyC' && !e.repeat) doWind();
-  else if (e.code === 'KeyF' && !e.repeat) useFirework();
+  else if (e.code === 'KeyC' && !e.repeat) { if (planeOn) dropBomb(); else doWind(); }
+  else if (e.code === 'KeyF' && !e.repeat) { if (planeOn) dropNuke(); else useFirework(); }
   else if (e.code === 'Space' && !e.repeat) tryGlide();
   else if (e.code === 'KeyE') useItem(1);
   else if ((e.code === 'Minus' || e.code === 'Equal') && save.sensLock) notice('🔒 Sensitivity is locked at 0.2', '#ff6b5a');
@@ -1122,7 +1174,10 @@ function updateMe(dt) {
   // movement
   let fw = (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0), st = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0);
   if (!locked) { fw = 0; st = 0; }
-  crouching = !!(keys.KeyV && !secretOn || keys.KeyZ) && locked && !gliding; // V crouches (when the spear isn't on V); Z always does crouchK += ((crouching ? 1 : 0) - crouchK) * Math.min(1, dt * 12);
+  const wantCrouch = !!(keys.KeyV && !secretOn || keys.KeyZ) && locked && !gliding && !planeOn; // V crouches (when the spear isn't on V); Z always does
+  // stand up only if there's room above (so you can crouch under low gaps and stay low until clear)
+  crouching = wantCrouch || (crouching && me.h && embedded(me.x, me.y, me.z, MAP.boxes, 0.05, 0));
+  me.h = crouching ? CROUCH_H : 0; crouchK += ((crouching ? 1 : 0) - crouchK) * Math.min(1, dt * 12);
   sprinting = !!keys.ShiftLeft && fw > 0 && adsT < 0.3 && locked && !crouching;
   const adren = me.fl & 2 ? ITEMS.adrenaline.speed : 1;
   const speed = (sprinting ? MOVE.SPRINT : MOVE.WALK) * w.speed * (tier ? tier.speed : 1) * adren * (1 - adsT * 0.3) * (crouching ? 0.45 : 1);
@@ -1132,6 +1187,7 @@ function updateMe(dt) {
   const hasIn = (fw !== 0 || st !== 0);
   const ctl = me.onGround ? (hasIn ? 26 : 48) : 2.5; // snappy start/stop on the ground, floaty in the air
   fwCd -= dt; glideGrace -= dt;
+  if (planeOn) { dashT = 0; kbT = 0; }
   if (dashT > 0) { // spear lunge overrides movement for its duration
     dashT -= dt; dashPing -= dt; if (!gliding) { me.vx = dashDir[0] * 17; me.vz = dashDir[1] * 17; }
     if (dashPing <= 0) { dashPing = 0.08; viewBasis(); send({ t: 'melee', k: 'spear', cont: 1, d: [r3(_f.x), r3(_f.y), r3(_f.z)] }); }
@@ -1141,17 +1197,18 @@ function updateMe(dt) {
   if (secretOn && keys.KeyV && locked && dashT <= 0 && holdPing <= 0 && Math.hypot(me.vx, me.vy, me.vz) > 5) { holdPing = 0.08; viewBasis(); send({ t: 'melee', k: 'spear', cont: 1, hold: 1, d: [r3(_f.x), r3(_f.y), r3(_f.z)] }); } // spear held out while moving fast keeps hitting
   if (dashT > 0) { /* velocity already set */ }
   else if (kbT > 0) { if (hasIn) { me.vx += wx * 6 * dt; me.vz += wz * 6 * dt; } } // knocked back: keep the momentum
-  else if (!gliding) {
+  else if (!gliding && !planeOn) {
     if (me.onGround && !hasIn) { me.vx = 0; me.vz = 0; } // instant stop, no ice sliding
     me.vx += (wx * speed - me.vx) * Math.min(1, ctl * dt);
     me.vz += (wz * speed - me.vz) * Math.min(1, ctl * dt);
   }
-  if (gliding) glidePhys(dt);
+  if (planeOn) { /* flown in planeStep */ }
+  else if (gliding) glidePhys(dt);
   else {
     if (me.onGround) { me.vy = Math.max(me.vy, -1); if (keys.Space && locked) { me.vy = MOVE.JUMP; me.onGround = false; } }
     me.vy -= MOVE.GRAV * dt;
   }
-  moveAndCollide(me, dt, MAP.boxes);
+  if (planeOn) planeStep(dt); else moveAndCollide(me, dt, MAP.boxes);
   if (gliding && me.onGround && glideGrace <= 0) endGlide(); // touching down ends the glide
   if (me.y > 36) { me.y = 36; if (me.vy > 0) me.vy = 0; }
   me.x = clamp(me.x, -ARENA + 0.4, ARENA - 0.4); me.z = clamp(me.z, -ARENA + 0.4, ARENA - 0.4);
@@ -1162,7 +1219,7 @@ function updateMe(dt) {
   if (secretOn && locked && mouseDown && performance.now() >= secCd.mace) doMelee('mace');
   // shooting
   if (locked && switchT <= 0) {
-    const want = !secretOn && mouseDown && (w.auto || !firedClick);
+    const want = !secretOn && !planeOn && mouseDown && (w.auto || !firedClick);
     if (want && fireCd <= 0 && !reloading && !(sprinting && false)) {
       if (ammo[slot] > 0) {
         doShoot(); ammo[slot]--; fireCd = 1 / w.rof; if (!w.auto) firedClick = true;
@@ -1174,17 +1231,25 @@ function updateMe(dt) {
   // camera
   const bob = me.onGround ? Math.sin(time * (sprinting ? 13 : 9)) * Math.min(1, hs / 6) * 0.025 * (1 - adsT) : 0;
   const sx = shake > 0 ? (Math.random() - 0.5) * shake * 0.3 : 0;
-  camera.position.set(me.x + sx, me.y + P.EYE - crouchK * 0.5 + bob + sx, me.z);
+  if (planeOn) { // third person, behind and above the plane
+    const cp = Math.cos(me.pitch), fx = -Math.sin(me.yaw) * cp, fy = Math.sin(me.pitch), fz = -Math.cos(me.yaw) * cp;
+    const px = me.x, py = me.y + 0.9, pz = me.z;
+    camera.position.set(px - fx * 9 + sx, Math.max(0.6, py - fy * 9 + 2.6) + sx, pz - fz * 9);
+    camera.lookAt(px + fx * 12, py + fy * 12, pz + fz * 12);
+    if (planeSelf) { planeSelf.position.set(px, py, pz); planeSelf.rotation.set(-me.pitch, me.yaw + Math.PI, planeBank, 'YXZ'); }
+  } else {
+  camera.position.set(me.x + sx, me.y + P.EYE - crouchK * (P.EYE - CROUCH_EYE) + bob + sx, me.z);
   camera.rotation.set(viewPitch() + sx * 0.5, viewYaw(), 0);
+  }
   const baseFov = 80 + (sprinting ? 5 : 0) + (me.fl & 2 ? 6 : 0) + (gliding ? Math.min(14, Math.hypot(me.vx, me.vy, me.vz) * 0.9) : 0);
   const fov = baseFov / (1 + (w.zoom - 1) * adsT);
   if (Math.abs(camera.fov - fov) > 0.05) { camera.fov = fov; camera.updateProjectionMatrix(); }
   // viewmodel
   setViewGun(chudOn ? 'chud' : activeLoadout[slot]);
   const scoped = w.scope && adsT > 0.85;
-  vm.visible = !scoped && !secretOn && swingT <= 0;
+  vm.visible = !scoped && !secretOn && !planeOn && swingT <= 0;
   $('scope').style.display = scoped ? 'block' : 'none';
-  $('crosshair').style.display = scoped || adsT > 0.6 && w.ads === 0 ? 'none' : 'block';
+  $('crosshair').style.display = planeOn ? 'none' : scoped || adsT > 0.6 && w.ads === 0 ? 'none' : 'block';
   const rp = reloading ? Math.sin((1 - reloadT / reloadTotal) * Math.PI) : 0;
   const swp = Math.max(0, switchT) / 0.28;
   vm.position.set(0.2 * (1 - adsT) + Math.sin(time * 9) * 0.004 * Math.min(1, hs / 6), -0.2 + adsT * 0.04 - rp * 0.1 - swp * 0.35 + bob * 0.5 - (sprinting ? 0.04 : 0), -0.45 + adsT * 0.12 + kick * 0.05);
@@ -1207,7 +1272,7 @@ let lastSend = 0;
 function sendState(t) {
   if (!me.alive || t - lastSend < 33) return;
   lastSend = t;
-  send({ t: 'st', x: r3(me.x), y: r3(me.y), z: r3(me.z), yaw: r3(viewYaw()), pitch: r3(viewPitch()), w: slot, c: crouching ? 1 : 0, g: gliding ? 1 : 0, b: gliding && fws.length ? 1 : 0 });
+  send({ t: 'st', x: r3(me.x), y: r3(me.y), z: r3(me.z), yaw: r3(viewYaw()), pitch: r3(viewPitch()), w: slot, c: crouching ? 1 : 0, g: gliding ? 1 : 0, b: gliding && fws.length ? 1 : 0, pl: planeOn ? 1 : 0 });
 }
 let last = performance.now(), fpsN = 0, fpsT = 0;
 function frame() {
@@ -1216,6 +1281,10 @@ function frame() {
   const dt = Math.min(0.05, (t - last) / 1000); last = t; time += dt;
   fpsN++; fpsT += dt; if (fpsT >= 1) { fps = fpsN; fpsN = 0; fpsT = 0; }
   if (me.alive) updateMe(dt); else { updateLobbyCam(dt); gliding = false; }
+  bombCd -= dt; nukeCd -= dt;
+  if (planeOn && planeHud) planeHud.textContent = '✈️ C BOMB' + (bombCd > 0 ? ' …' : '') + '   ·   F NUKE' + (nukeCd > 0 ? ' ' + Math.ceil(nukeCd) + 's' : ' READY') + '   ·   A/D turn  W/S speed';
+  if (planeSelf && !me.alive) planeSelf.visible = false; else if (planeSelf) planeSelf.visible = planeOn;
+  if (nukeFlash > 0) { nukeFlash -= dt * 0.8; flashEl.style.opacity = Math.max(0, nukeFlash); } else if (flashEl.style.opacity !== '0') flashEl.style.opacity = 0;
   updateMelee(dt); updateSecretHud(); if (elyOn) { $('elyHud').classList.toggle('gl', gliding); $('eS').textContent = gliding ? '🪽 GLIDING' : '🪽 SPACE (air) GLIDE'; $('eF').textContent = 'F FIREWORK' + (fwCd > 0 ? ' ' + fwCd.toFixed(1) + 's' : ''); }
   updateRemotes(dt);
   updateFX(dt); updateChud(dt); updateGrenadePreview();
@@ -1303,8 +1372,8 @@ $('roomIn').addEventListener('change', () => { save.room = $('roomIn').value.tri
 function redeemCode() {
   const c = $('codeIn').value.trim();
   if (!c) return;
-  if (c.toLowerCase() === 'macefree') { save.sens = 0.2; save.sensLock = true; persist(); $('codeMsg').textContent = '🔒 Sensitivity set to 0.2 and locked'; $('codeIn').value = ''; sfx.deny(); return; }
-  if (c.toLowerCase() === 'rryisachud') { save.sensLock = false; persist(); $('codeMsg').textContent = '🔓 Sensitivity unlocked (use - and = to change it)'; $('codeIn').value = ''; sfx.buy(); return; }
+  if (codeHash(c) === '24zo2xtmb9b') { save.sens = 0.2; save.sensLock = true; persist(); $('codeMsg').textContent = '🔒 Sensitivity set to 0.2 and locked'; $('codeIn').value = ''; sfx.deny(); return; }
+  if (codeHash(c) === '9z00magd82') { save.sensLock = false; persist(); $('codeMsg').textContent = '🔓 Sensitivity unlocked (use - and = to change it)'; $('codeIn').value = ''; sfx.buy(); return; }
   pendingCode = c; $('codeMsg').textContent = '…';
   if (ws && ws.readyState === 1) send({ t: 'code', c });
   else { pendingCode = ''; $('codeMsg').textContent = 'Not connected yet'; }

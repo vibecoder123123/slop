@@ -3,6 +3,7 @@
 export const TICK_HZ = 20;
 export const ARENA = 50; // half-extent of the playable square
 export const P = { HALF: 0.35, H: 1.8, EYE: 1.62 };
+export const CROUCH_H = 1.15, CROUCH_EYE = 1.0; // real crouch: shorter body, lower eyes, fits under low gaps
 export const MOVE = { WALK: 6.4, SPRINT: 8.8, JUMP: 8.4, GRAV: 27, STEP: 0.56 };
 export const ROUND_SECONDS = 300;
 export const BREAK_SECONDS = 15;
@@ -29,7 +30,7 @@ export const WEAPONS = {
   gold:        { name: 'Golden AR',     slot: 'p', cost: 4000, dmg: 28, head: 2,   rof: 12,   auto: true,  mag: 40,  reload: 1.6, spread: 1.0, ads: 0.3,  pellets: 1, fs: 45,  fe: 110, fmin: 0.7,  zoom: 1.5,  recoil: 1.0, speed: 1.02, color: 0xe6b800, len: 0.85, kind: 'rifle',   desc: 'The best gun in the game.' },
 };
 
-// secret gun (code "imtuff"): not in the shop lists. One tap, huge hit radius, fires a giant CHUD sign.
+// secret gun : not in the shop lists. One tap, huge hit radius, fires a giant CHUD sign.
 export const CHUD_GUN = { name: 'CHUD Cannon', slot: 'x', cost: 0, dmg: 500, head: 1, rof: 1.6, auto: false, mag: 9999, reload: 0.1, spread: 0, ads: 1, pellets: 1, fs: 999, fe: 999, fmin: 1, zoom: 1.15, recoil: 3, speed: 1, color: 0xb81c1c, len: 0.9, kind: 'rifle', desc: '' };
 export const CHUD_RADIUS = 2.2;
 
@@ -359,7 +360,7 @@ const EPS = 1e-4;
 function overlap(p, b) {
   return p.x + P.HALF > b.minx + EPS && p.x - P.HALF < b.maxx - EPS &&
          p.z + P.HALF > b.minz + EPS && p.z - P.HALF < b.maxz - EPS &&
-         p.y + P.H > b.miny + EPS && p.y < b.maxy - EPS;
+         p.y + (p.h || P.H) > b.miny + EPS && p.y < b.maxy - EPS;
 }
 function blockedAt(x, y, z, boxes) {
   const q = { x, y, z };
@@ -392,7 +393,7 @@ function moveStep(p, dt, boxes) {
   p.onGround = false;
   for (const b of boxes) {
     if (!overlap(p, b)) continue;
-    if (p.vy <= 0) { p.y = b.maxy; p.onGround = true; } else { p.y = b.miny - P.H; }
+    if (p.vy <= 0) { p.y = b.maxy; p.onGround = true; } else { p.y = b.miny - (p.h || P.H); }
     p.vy = 0;
   }
 }
@@ -405,9 +406,9 @@ function depenetrate(p, boxes) {
       if (!overlap(p, b)) continue;
       const px = Math.min(p.x + P.HALF - b.minx, b.maxx - (p.x - P.HALF));
       const pz = Math.min(p.z + P.HALF - b.minz, b.maxz - (p.z - P.HALF));
-      const pyUp = b.maxy - p.y, pyDn = p.y + P.H - b.miny;
+      const pyUp = b.maxy - p.y, pyDn = p.y + (p.h || P.H) - b.miny;
       const py = Math.min(pyUp, pyDn);
-      if (py <= px && py <= pz) { if (pyUp <= pyDn) { p.y = b.maxy; p.onGround = true; } else p.y = b.miny - P.H; p.vy = 0; }
+      if (py <= px && py <= pz) { if (pyUp <= pyDn) { p.y = b.maxy; p.onGround = true; } else p.y = b.miny - (p.h || P.H); p.vy = 0; }
       else if (px <= pz) { p.x = p.x < (b.minx + b.maxx) / 2 ? b.minx - P.HALF : b.maxx + P.HALF; p.vx = 0; }
       else { p.z = p.z < (b.minz + b.maxz) / 2 ? b.minz - P.HALF : b.maxz + P.HALF; p.vz = 0; }
       moved = true;
@@ -423,10 +424,10 @@ export function moveAndCollide(p, dt, boxes) {
   if (!p.onGround && supported(p, boxes)) p.onGround = true;
 }
 // server-side: is a claimed position inside solid geometry (beyond rounding)?
-export function embedded(x, y, z, boxes, tol = 0.12) {
+export function embedded(x, y, z, boxes, tol = 0.12, h = 0) {
   for (const b of boxes) {
     if (b.g) continue;
-    if (x + P.HALF - tol > b.minx && x - P.HALF + tol < b.maxx && z + P.HALF - tol > b.minz && z - P.HALF + tol < b.maxz && y + P.H - tol > b.miny && y + tol < b.maxy) return true;
+    if (x + P.HALF - tol > b.minx && x - P.HALF + tol < b.maxx && z + P.HALF - tol > b.minz && z - P.HALF + tol < b.maxz && y + (h || P.H) - tol > b.miny && y + tol < b.maxy) return true;
   }
   return false;
 }
@@ -513,4 +514,14 @@ export function grenadePath(ex, ey, ez, dx, dy, dz, boxes, fuse) {
   const g = grenadeStart(ex, ey, ez, dx, dy, dz), pts = [[g.x, g.y, g.z]];
   for (let t = 0; t < fuse - 1e-6; t += 0.05) { grenadeTick(g, 0.05, boxes); pts.push([g.x, g.y, g.z]); }
   return pts;
+}
+
+// ------------------------------------------------------------------ code hashing (so secret codes never appear in the source)
+export function codeHash(str) {
+  str = String(str).trim().toLowerCase();
+  let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+  for (let i = 0; i < str.length; i++) { const c = str.charCodeAt(i); h1 = Math.imul(h1 ^ c, 2654435761); h2 = Math.imul(h2 ^ c, 1597334677); }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
 }
