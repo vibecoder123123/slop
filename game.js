@@ -285,8 +285,14 @@ const grenadeMat = new THREE.MeshLambertMaterial({ color: 0x2f4f2f });
 const windGeo = new THREE.IcosahedronGeometry(0.22, 0);
 const windMat = new THREE.MeshBasicMaterial({ color: 0xcdf3ff });
 function bombMesh(k) {
-  const nuke = k === 3, m = new THREE.Mesh(new THREE.CylinderGeometry(nuke ? 0.8 : 0.3, nuke ? 0.8 : 0.3, nuke ? 3 : 1.2, 10), nuke ? new THREE.MeshBasicMaterial({ color: 0xff9a1f }) : new THREE.MeshLambertMaterial({ color: 0x2a2f36 }));
-  return m;
+  const nuke = k === 3, g = new THREE.Group(), sc = nuke ? 3.2 : 1.8;
+  const body = new THREE.Mesh(new THREE.SphereGeometry(0.28 * sc, 14, 10), new THREE.MeshLambertMaterial({ color: nuke ? 0x6b7078 : 0x30363d }));
+  body.scale.set(1, 1, 2.3); g.add(body);
+  const band = new THREE.Mesh(new THREE.CylinderGeometry(0.285 * sc, 0.285 * sc, 0.12 * sc, 14), new THREE.MeshBasicMaterial({ color: nuke ? 0xffd23f : 0xff7a1a })); band.rotation.x = Math.PI / 2; band.position.z = 0.15 * sc; g.add(band);
+  const tip = new THREE.Mesh(new THREE.ConeGeometry(0.1 * sc, 0.22 * sc, 8), new THREE.MeshBasicMaterial({ color: 0xff3b2e })); tip.rotation.x = Math.PI / 2; tip.position.z = 0.7 * sc; g.add(tip);
+  for (let a = 0; a < 4; a++) { const fin = new THREE.Mesh(new THREE.BoxGeometry(0.04 * sc, 0.34 * sc, 0.28 * sc), new THREE.MeshLambertMaterial({ color: 0x20252b })); fin.position.z = -0.6 * sc; const h = new THREE.Group(); h.rotation.z = a * Math.PI / 2; fin.position.y = 0.26 * sc; h.add(fin); h.position.z = 0; h.children[0].position.z = -0.6 * sc; g.add(h); }
+  g.userData.trail = 0;
+  return g;
 }
 
 // ------------------------------------------------------------------ viewmodel
@@ -458,6 +464,11 @@ function onSnapshot(m) {
     gseen.add(g[0]);
     let gm = grenadeMeshes.get(g[0]);
     if (!gm) { gm = g[4] >= 2 ? bombMesh(g[4]) : new THREE.Mesh(g[4] ? windGeo : grenadeGeo, g[4] ? windMat : grenadeMat); scene.add(gm); grenadeMeshes.set(g[0], gm); }
+    if (g[4] >= 2) { // bombs: point along the fall and leave a smoke trail
+      const dx = g[1] - gm.position.x, dy = g[2] - gm.position.y, dz = g[3] - gm.position.z;
+      if (dx * dx + dy * dy + dz * dz > 1e-4) gm.lookAt(g[1] + dx, g[2] + dy, g[3] + dz);
+      spawnBurst(g[1], g[2], g[3], g[4] === 3 ? [0xff9a1f, 0xffd23f, 0x888888] : [0xbbbbbb, 0x888888, 0xffb347], g[4] === 3 ? 3 : 1, 0.6, g[4] === 3 ? 0.5 : 0.12);
+    }
     gm.position.set(g[1], g[2], g[3]);
   }
   for (const [id, gm] of grenadeMeshes) if (!gseen.has(id)) { scene.remove(gm); grenadeMeshes.delete(id); }
