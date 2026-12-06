@@ -432,12 +432,47 @@ function genMeadow() {
   for (const [x, z] of trees) { B.add(x, 0, z, 1.6, 6, 1.6, 0x6b4423); B.add(x, 6, z, 7, 2, 7, 0x2f7d32); B.add(x, 8, z, 4, 1.4, 4, 0x3b9a3f); }
   for (const [x, z, w, d] of [[-34, 0, 2, 12], [34, 0, 2, 12], [0, -34, 12, 2], [0, 34, 12, 2]]) B.add(x, 0, z, w, 1.8, d, 0x8d8f94); // low stone walls
   const map = B.finish(9, { sky: 0x8fd0f5, fog: [60, 170], hemi: [0xffffff, 0x6aa84f, 1.8], sun: [0xfff3d6, 2.0], ground: 0x6aa84f, clouds: true });
-  map.bushes = bushes; map.glows = glows;
+  map.bushes = bushes; map.glows = glows; map.holes = holes;
   map.spawns = map.spawns.filter((sp) => !holes.some((h) => sp.x > h.minx - 1.5 && sp.x < h.maxx + 1.5 && sp.z > h.minz - 1.5 && sp.z < h.maxz + 1.5)); // nobody spawns over a hole
   return map;
 }
 const GEN = [genZiggurat, genCanyon, genWarehouse, genFortress, genRooftops, genPit, genCourtyard, genYard, genNeonBox, genMeadow];
 const _maps = {};
+
+// secret crawlspaces: solid-looking blocks with a thin dark slit under them. Only a player shrunk with /size (about 0.27 or less) fits through
+// the 0.55 high gap, and inside is a little maze of low corridors. They sit by the arena edge on every map and blend in with the outer wall.
+const CRAWL_H = 0.55;
+function addCrawl(map, index) {
+  const wallC = (map.boxes.find((b) => !b.g && !b.ceil && b.miny === 0 && b.maxx - b.minx > 90) || { c: 0x777777 }).c;
+  const cands = [[41, 41], [-41, -41], [-41, 41], [41, -41], [41, 0], [-41, 0], [0, 41], [0, -41], [41, 21], [-41, -21], [21, -41], [-21, 41], [41, -21], [-41, 21], [21, 41], [-21, -41], [41, 10], [-41, -10], [10, 41], [-10, -41], [41, 31], [-41, -31], [31, 41], [-31, -41], [26, 0], [-26, 0], [0, 18], [0, -18], [26, 14], [-26, -14], [14, 26], [-14, -26], [-26, 14], [26, -14], [30, 30], [-30, -30], [30, -30], [-30, 30], [0, 0], [0, 22], [0, -22], [22, 0], [-22, 0]];
+  const used = [];
+  const tr = (rot, u, v) => (rot === 0 ? [u, v] : rot === 1 ? [-v, u] : rot === 2 ? [-u, -v] : [v, -u]);
+  const free = (cx, cz, rot) => {
+    for (const u of used) if (Math.abs(u[0] - cx) < 11 && Math.abs(u[1] - cz) < 11) return false;
+    for (const v of [-5, -6, 5, 6]) for (const w of [-0.6, 0, 0.6]) { const [dx, dz] = tr(rot, 3.5 + w, v); if (embedded(cx + dx, 0, cz + dz, map.boxes, 0.05, 0.36)) return false; } // the slit must open onto free ground at both ends
+    const x0 = cx - 4.7, x1 = cx + 4.7, z0 = cz - 4.7, z1 = cz + 4.7;
+    for (const b of map.boxes) { if (b.g || b.ceil || b.miny > 3.5 || b.maxy < 0.3) continue; if (x1 > b.minx && x0 < b.maxx && z1 > b.minz && z0 < b.maxz) return false; }
+    for (const h of map.holes || []) if (x1 > h.minx && x0 < h.maxx && z1 > h.minz && z0 < h.maxz) return false;
+    return true;
+  };
+  for (let k = 0; k < cands.length && used.length < 3; k++) { const c = cands[(k + index * 3) % cands.length]; if (free(c[0], c[1], (used.length + index) % 4)) used.push(c); }
+  map.crawl = used.map((c, n) => ({ x: c[0], z: c[1], rot: (n + index) % 4 }));
+  used.forEach(([cx, cz], n) => {
+    const rot = (n + index) % 4, add = (u, v, w, d, y, h, c) => {
+      let x, z, W = w, D = d;
+      if (rot === 0) { x = u; z = v; } else if (rot === 1) { x = -v; z = u; W = d; D = w; } else if (rot === 2) { x = -u; z = -v; } else { x = v; z = -u; W = d; D = w; }
+      map.boxes.push({ minx: cx + x - W / 2, maxx: cx + x + W / 2, miny: y, maxy: y + h, minz: cz + z - D / 2, maxz: cz + z + D / 2, c, g: 0, ceil: 0 });
+    };
+    add(0, 0, 9, 9, CRAWL_H, 3 - CRAWL_H, wallC); // the roof block
+    const wc = wallC, wl = (u0, u1, v) => { if (u1 - u0 > 0.05) add((u0 + u1) / 2, v, u1 - u0, 0.5, 0, CRAWL_H, wc); };
+    // perimeter: entrance gap at the front (u 2.9..4.1) and exit gap at the back
+    wl(-4.5, 2.9, -4.25); wl(4.1, 4.5, -4.25); wl(-4.5, 2.9, 4.25); wl(4.1, 4.5, 4.25);
+    add(-4.25, 0, 0.5, 9, 0, CRAWL_H, wc); add(4.25, 0, 0.5, 9, 0, CRAWL_H, wc);
+    // dividers with alternating gaps -> a snaking corridor
+    [[-2.25, -3.5], [-0.25, 3.5], [1.75, -3.5]].forEach(([v, g]) => { wl(-4.5, g - 0.7, v); wl(g + 0.7, 4.5, v); });
+  });
+  map.spawns = map.spawns.filter((sp) => !used.some(([cx, cz]) => Math.abs(sp.x - cx) < 6.5 && Math.abs(sp.z - cz) < 6.5));
+}
 // true when a point is inside one of the map's bushes (walk-through cover you can hide in)
 export function inBush(map, x, y, z) {
   if (!map || !map.bushes) return false;
@@ -455,7 +490,7 @@ function pitBoxes() {
 export function getMap(i = 0) {
   const n = MAP_NAMES.length;
   i = ((i % n) + n) % n;
-  if (!_maps[i]) { _maps[i] = GEN[i](); _maps[i].boxes.push(...pitBoxes()); }
+  if (!_maps[i]) { _maps[i] = GEN[i](); addCrawl(_maps[i], i); _maps[i].boxes.push(...pitBoxes()); }
   return _maps[i];
 }
 
