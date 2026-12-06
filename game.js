@@ -224,7 +224,7 @@ function updateRemotes(dt) {
     const dist = Math.hypot(s.x - me.x, s.z - me.z);
     e.tag.sprite.visible = dist < 70 && !(radar && false) && !(e.fl & 128);
     e.model.group.visible = !(e.fl & 128);
-    e.model.setMage(!!(e.fl & 512));
+    e.model.setMage(!!(e.fl & 512)); e.model.inf.visible = !!(e.fl & 1024); if (e.fl & 1024) e.model.inf.rotation.y += dt;
     if (e.fl & 512) { e.model.mageOrbs.rotation.y += dt * (e.fl & 256 ? 5 : 2.2); e.model.mageG.position.y = (e.fl & 256) ? 0.15 + Math.sin(time * 3) * 0.08 : 0; if ((e.fl & 256) && Math.random() < dt * 25) spawnBurst(s.x, s.y + 0.4, s.z, [0xb36bff, 0x5ec8ff, 0xffffff], 2, 1.4, 0.14); }
     digMarker(e, !!(e.fl & 128), s.x, s.z, dt);
   }
@@ -396,6 +396,13 @@ function onMsg(m) {
     case 'blinkfx': { const c = [0xb36bff, 0xffffff, 0x7a3dff]; spawnBurst(m.x0, m.y0 + 1, m.z0, c, 16, 5, 0.22); spawnBurst(m.x1, m.y1 + 1, m.z1, c, 22, 6, 0.26); addRing(m.x1, m.y1 + 0.1, m.z1, 2.5, 0xb36bff, 0.35); const d = Math.hypot(m.x1 - me.x, m.z1 - me.z); if (d < 3) shake = Math.max(shake, 0.25); break; }
     case 'shockfx': addRing(m.x, m.y + 0.2, m.z, 9, 0xb36bff, 0.5); addRing(m.x, m.y + 0.8, m.z, 6, 0x5ec8ff, 0.4); spawnBurst(m.x, m.y + 1, m.z, [0xb36bff, 0x5ec8ff, 0xffffff], 28, 9, 0.2); sfx.boom(); if (Math.hypot(m.x - me.x, m.z - me.z) < 14) shake = Math.max(shake, 0.6); break;
     case 'stun': if (stunT <= 0) { showBanner('DOMAIN EXPANSION', 'you are frozen'); sfx.deny(); } stunT = Math.max(stunT, m.ms / 1000); break;
+    case 'orbfx': {
+      const col = m.k === 'p' ? [0xb36bff, 0xff5ec8, 0xffffff] : m.k === 'r' ? [0xff3b4d, 0xff9a5e, 0xffffff] : [0x4db8ff, 0x9ad8ff, 0xffffff];
+      const main = m.k === 'p' ? 0xb36bff : m.k === 'r' ? 0xff3b4d : 0x4db8ff;
+      spawnBurst(m.x, m.y, m.z, col, m.k === 'p' ? 60 : 32, m.k === 'p' ? 14 : 9, m.k === 'p' ? 0.4 : 0.24);
+      addRing(m.x, m.y + 0.1, m.z, m.k === 'p' ? 16 : 10, main, 0.55); if (m.k === 'p') { addRing(m.x, m.y + 1.2, m.z, 12, 0xffffff, 0.4); spawnExplosion(m.x, m.y, m.z); }
+      sfx.boom(); const dd = Math.hypot(m.x - me.x, m.z - me.z); if (dd < 30) shake = Math.max(shake, (m.k === 'p' ? 1.4 : 0.6) * (1 - dd / 30)); break;
+    }
     case 'domok': domCd = m.cd; showBanner('DOMAIN EXPANSION', 'void unleashed'); sfx.boom(); shake = Math.max(shake, 0.8); break;
     case 'dug':
       if (m.ug) { ug = true; me.y = -2.5; me.vx = me.vy = me.vz = 0; me.onGround = false; digPing = 0; sfx.boom && sfx.boom(); }
@@ -423,8 +430,8 @@ function onMsg(m) {
         setMage(!!m.on);
         if (pendingCode) {
           if (m.on) save.mageCode = pendingCode; persist(); pendingCode = '';
-          notice(m.on ? '🔮 OJOG ON: C blink · F fly · X shockwave · G domain' : '🔮 OJOG OFF', m.on ? '#b36bff' : '#ffd23f');
-          $('codeMsg').textContent = m.on ? '✅ OJOG ON: C blink · F fly · X shockwave · G domain (enter code again to switch off)' : '🔮 OJOG OFF (enter code again to switch on)';
+          notice(m.on ? '🔮 OJOG ON: C blink · F fly · X shock · G domain · T pull · Y push · U purple · H infinity' : '🔮 OJOG OFF', m.on ? '#b36bff' : '#ffd23f');
+          $('codeMsg').textContent = m.on ? '✅ OJOG ON: C blink · F fly · X shock · G domain · T pull · Y push · U purple · H infinity (enter code again to switch off)' : '🔮 OJOG OFF (enter code again to switch on)';
         } break;
       }
       if (m.dig) {
@@ -502,7 +509,8 @@ function onSnapshot(m) {
   for (const g of m.gs) {
     gseen.add(g[0]);
     let gm = grenadeMeshes.get(g[0]);
-    if (!gm) { gm = g[4] === 4 ? domainMesh() : g[4] >= 2 ? bombMesh(g[4]) : new THREE.Mesh(g[4] ? windGeo : grenadeGeo, g[4] ? windMat : grenadeMat); scene.add(gm); grenadeMeshes.set(g[0], gm); }
+    if (!gm) { gm = g[4] === 4 ? domainMesh() : g[4] >= 5 ? orbMesh(g[4]) : g[4] >= 2 ? bombMesh(g[4]) : new THREE.Mesh(g[4] ? windGeo : grenadeGeo, g[4] ? windMat : grenadeMat); scene.add(gm); grenadeMeshes.set(g[0], gm); }
+    if (g[4] >= 5) spawnBurst(g[1], g[2], g[3], g[4] === 7 ? [0xb36bff, 0xff5ec8] : g[4] === 6 ? [0xff3b4d, 0xff9a5e] : [0x4db8ff, 0x9ad8ff], g[4] === 7 ? 3 : 1, 0.8, g[4] === 7 ? 0.35 : 0.16);
     if (g[4] === 2 || g[4] === 3) { // bombs: point along the fall and leave a smoke trail
       const dx = g[1] - gm.position.x, dy = g[2] - gm.position.y, dz = g[3] - gm.position.z;
       if (dx * dx + dy * dy + dz * dz > 1e-4) gm.lookAt(g[1] + dx, g[2] + dy, g[3] + dz);
@@ -747,15 +755,24 @@ function updateMageFx(dt) {
     const u = gm.userData; u.t += dt; const k = Math.min(1, u.t / 0.7), e = 1 - Math.pow(1 - k, 3);
     gm.scale.setScalar(Math.max(0.02, e)); u.pts.rotation.y += dt * 0.25; u.edge.rotation.y -= dt * 0.12; u.edge.material.opacity = 0.25 + Math.sin(u.t * 3) * 0.1;
   }
-  blinkCd -= dt; shockCd -= dt; domCd -= dt;
-  if (mageOn && mageHud) mageHud.textContent = '🔮 C BLINK' + (blinkCd > 0 ? ' …' : '') + '  ·  F FLY' + (flying ? ' ON' : '') + '  ·  X SHOCK' + (shockCd > 0 ? ' ' + Math.ceil(shockCd) + 's' : '') + '  ·  G DOMAIN' + (domCd > 0 ? ' ' + Math.ceil(domCd) + 's' : ' READY');
+  blinkCd -= dt; shockCd -= dt; domCd -= dt; infCd -= dt; orbCd.b -= dt; orbCd.r -= dt; orbCd.p -= dt;
+  if (mageOn && mageHud) { const c = (v, n) => n + (v > 0 ? ' ' + Math.ceil(v) + 's' : ''); mageHud.innerHTML = '🔮 C ' + c(blinkCd, 'BLINK') + ' · F FLY' + (flying ? ' ON' : '') + ' · X ' + c(shockCd, 'SHOCK') + ' · G ' + c(domCd, 'DOMAIN') + '<br>T <span style="color:#4db8ff">' + c(orbCd.b, 'PULL') + '</span> · Y <span style="color:#ff6b7a">' + c(orbCd.r, 'PUSH') + '</span> · U <span style="color:#d9a6ff">' + c(orbCd.p, 'PURPLE') + '</span> · H ' + c(infCd, 'INFINITY'); }
 }
 function setMage(on) {
   mageOn = on; save.mageOn = on; persist();
   if (!on) flying = false;
-  if (!mageHud) { mageHud = document.createElement('div'); mageHud.style.cssText = 'position:fixed;left:50%;bottom:70px;transform:translateX(-50%);padding:6px 14px;background:rgba(30,10,60,.7);border:1px solid #b36bff;color:#fff;font:700 15px system-ui,sans-serif;border-radius:8px;z-index:20;display:none;letter-spacing:.5px'; document.body.appendChild(mageHud); }
+  if (!mageHud) { mageHud = document.createElement('div'); mageHud.style.cssText = 'position:fixed;left:50%;bottom:70px;transform:translateX(-50%);padding:6px 14px;text-align:center;line-height:1.5;background:rgba(30,10,60,.7);border:1px solid #b36bff;color:#fff;font:700 15px system-ui,sans-serif;border-radius:8px;z-index:20;display:none;letter-spacing:.5px'; document.body.appendChild(mageHud); }
   mageHud.style.display = on ? 'block' : 'none';
 }
+const orbCd = { b: 0, r: 0, p: 0 }; let infCd = 0;
+function orbMesh(k) {
+  const col = k === 7 ? 0xb36bff : k === 6 ? 0xff3b4d : 0x4db8ff, sc = k === 7 ? 1.4 : 0.6, g = new THREE.Group();
+  g.add(new THREE.Mesh(new THREE.SphereGeometry(sc, 16, 12), new THREE.MeshBasicMaterial({ color: k === 7 ? 0xf0ddff : 0xffffff })));
+  g.add(new THREE.Mesh(new THREE.SphereGeometry(sc * 1.7, 16, 12), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.45, depthWrite: false })));
+  return g;
+}
+function doOrb(k) { if (!mageReady() || orbCd[k] > 0) return; orbCd[k] = k === 'p' ? 20 : 5; viewBasis(); send({ t: 'orb', k, d: [r3(_f.x), r3(_f.y), r3(_f.z)] }); sfx.firework && sfx.firework(); }
+function doInf() { if (!mageReady() || infCd > 0) return; infCd = 14; send({ t: 'inf' }); notice('♾️ Infinity: nothing touches you', '#6ec8ff'); }
 const mageReady = () => mageOn && me.alive && locked && phase === 'active' && stunT <= 0 && !me.pit;
 function toggleFly() { if (!mageReady()) return; flying = !flying; if (flying) { me.vy = Math.max(me.vy, 4); me.onGround = false; } notice(flying ? '🕊️ Flight ON (Space up, Z/V down)' : 'Flight OFF', '#b36bff'); }
 function doBlink() { if (!mageReady() || blinkCd > 0) return; blinkCd = 1.8; viewBasis(); send({ t: 'blink', d: [r3(_f.x), r3(_f.y), r3(_f.z)] }); sfx.firework && sfx.firework(); }
@@ -1255,6 +1272,10 @@ document.addEventListener('keydown', (e) => {
   else if (e.code === 'KeyV' && !e.repeat) { if (digOn) requestDig(); else doMelee('spear'); }
   else if (e.code === 'KeyX' && !e.repeat) { if (mageOn) doShock(); else doMelee('mace'); }
   else if (e.code === 'KeyG' && !e.repeat) { if (mageOn) doDomain(); }
+  else if (e.code === 'KeyT' && !e.repeat) { if (mageOn) doOrb('b'); }
+  else if (e.code === 'KeyY' && !e.repeat) { if (mageOn) doOrb('r'); }
+  else if (e.code === 'KeyU' && !e.repeat) { if (mageOn) doOrb('p'); }
+  else if (e.code === 'KeyH' && !e.repeat) { if (mageOn) doInf(); }
   else if (e.code === 'KeyC' && !e.repeat) { if (mageOn) doBlink(); else if (planeOn) dropBomb(); else doWind(); }
   else if (e.code === 'KeyF' && !e.repeat) { if (mageOn) toggleFly(); else if (digOn) doDigDash(); else if (planeOn) dropNuke(); else useFirework(); }
   else if (e.code === 'Space' && !e.repeat) tryGlide();

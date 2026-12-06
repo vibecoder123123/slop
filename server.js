@@ -201,6 +201,7 @@ function damage(v, a, dmg, hs, wid) {
   if (v.state !== 'alive' || t < v.protUntil) return;
   if (v.secret && (t < (v.airUntil || 0) || (v.fall || 0) > 1 || t < (v.landAt || 0) + 500)) return; // mace users are immune the whole time they are airborne (rising or falling, bots and players alike) and for a moment after landing
   if (v.ug) return; // underground = untouchable
+  if (a !== v && t < (v.infUntil || 0)) return; // infinity: nothing gets through
   if (a !== v && ally(a, v)) return; // no friendly fire
   if (v.plane && v.pfly && a !== v) { dmg = 9999; v.shield = 0; } // a plane dies to any single hit
   if (a.bot) dmg *= 0.6; // bots hit softer than players (shotguns especially were brutal at point blank)
@@ -356,6 +357,14 @@ function stepGrenades(dt) {
   const keep = [];
   for (const g of grenades) {
     g.fuse -= dt;
+    if (g.orb) { // mage orbs fly straight; blue/red burst on contact, purple only on the world
+      g.x += g.vx * dt; g.y += g.vy * dt; g.z += g.vz * dt;
+      let burst = g.fuse <= 0 || Math.abs(g.x) > S.ARENA + 1 || Math.abs(g.z) > S.ARENA + 1 || g.y < 0.05;
+      if (!burst) for (const b of boxes) { if (g.x > b.minx && g.x < b.maxx && g.y > b.miny && g.y < b.maxy && g.z > b.minz && g.z < b.maxz) { burst = true; break; } }
+      if (!burst && g.orb !== 'p') for (const q of players.values()) { if (q.state === 'alive' && q !== g.owner && !q.ug && !ally(g.owner, q) && Math.hypot(q.x - g.x, q.y + 0.9 - g.y, q.z - g.z) < 1.3) { burst = true; break; } }
+      if (burst) orbBurst(g); else keep.push(g);
+      continue;
+    }
     if (g.dom) { // domain: everyone enemy inside the dome is frozen while it stands
       const t = Date.now();
       if (g.fuse > 0) {
@@ -390,6 +399,26 @@ function stepGrenades(dt) {
     keep.push(g);
   }
   grenades = keep;
+}
+function orbBurst(g) {
+  const k = g.orb, R = k === 'p' ? 8 : k === 'r' ? 9 : 11;
+  broadcast({ t: 'orbfx', k, x: r2(g.x), y: r2(Math.max(0.2, g.y)), z: r2(g.z) });
+  for (const q of players.values()) {
+    if (q.state !== 'alive' || q === g.owner || q.ug || ally(g.owner, q) || !!q.pit !== !!g.owner.pit) continue;
+    const cx = q.x - g.x, cy = q.y + 0.9 - g.y, cz = q.z - g.z, d = Math.hypot(cx, cy, cz);
+    if (d >= R) continue;
+    const f = 1 - d / R, hl = Math.hypot(cx, cz) || 1;
+    if (k === 'p') {
+      if (d > 0.4 && S.rayWorld(boxes, g.x, Math.max(0.3, g.y), g.z, cx / d, (q.y + 0.9 - Math.max(0.3, g.y)) / d, cz / d, d - 0.2) >= 0) continue; // cover blocks it
+      damage(q, g.owner, 200 * (1 - d / R * 0.55), false, 'void');
+    } else if (k === 'r') {
+      damage(q, g.owner, 60 * f + 10, false, 'void');
+      if (!q.bot) send(q, { t: 'kb', vx: (cx / hl) * (20 * f + 8), vy: 8, vz: (cz / hl) * (20 * f + 8) });
+    } else {
+      damage(q, g.owner, 25 * f + 8, false, 'void');
+      if (!q.bot) send(q, { t: 'kb', vx: -(cx / hl) * (Math.min(d, 14) * 1.3 + 4), vy: 4, vz: -(cz / hl) * (Math.min(d, 14) * 1.3 + 4) }); // dragged to the centre
+    }
+  }
 }
 function bombBlast(g) {
   const nuke = !!g.nuke, R = nuke ? 1000 : 7, D = nuke ? 9999 : 90; // the nuke reaches the whole map
@@ -698,12 +727,13 @@ function tick() {
     if (p.pfly) fl |= 64;
     if (p.ug) fl |= 128;
     if (p.mage) fl |= 512;
+    if (t < (p.infUntil || 0)) fl |= 1024;
     if (p.mage && p.fly) fl |= 256;
     if (p.crouch) fl |= 32;
     if (p.boost) fl |= 16;
     ps.push([p.id, r2(p.x), r2(p.y), r2(p.z), r2(p.yaw), r2(p.pitch), Math.ceil(p.hp), Math.ceil(p.shield), p.streak, p.loadout[p.cw === 's' ? 's' : 'p'], fl]);
   }
-  const gs = grenades.map((g) => [g.id, r2(g.x), r2(g.y), r2(g.z), g.wind ? 1 : g.nuke ? 3 : g.bomb ? 2 : g.dom ? 4 : 0]);
+  const gs = grenades.map((g) => [g.id, r2(g.x), r2(g.y), r2(g.z), g.wind ? 1 : g.nuke ? 3 : g.bomb ? 2 : g.dom ? 4 : g.orb ? ({ b: 5, r: 6, p: 7 })[g.orb] : 0]);
   broadcast({ t: 's', st: t, ps, gs });
   if (rosterDirty && t - lastRoster > 400) sendRoster();
   else if (t - lastRoster > 3000) sendRoster();
@@ -802,6 +832,22 @@ function tick() {
           damage(q, me, 30 * (0.4 + 0.6 * f), false, 'void');
           if (!q.bot) send(q, { t: 'kb', vx: (cx / hl) * (14 * f + 6), vy: 7, vz: (cz / hl) * (14 * f + 6) });
         }
+        break;
+      }
+      case 'inf': { // mage: infinity, nothing can touch you for a few seconds
+        if (!me.mage || me.state !== 'alive' || phase !== 'active') break;
+        const t = Date.now(); if (t < (me.infAt || 0) || t < (me.stunUntil || 0)) break;
+        me.infUntil = t + 4000; me.infAt = t + 14000; me.protUntil = 0;
+        break;
+      }
+      case 'orb': { // mage: b = pull orb, r = push orb, p = big purple orb
+        if (!me.mage || me.state !== 'alive' || phase !== 'active' || me.pit) break;
+        const k = m.k === 'r' ? 'r' : m.k === 'p' ? 'p' : 'b', t = Date.now(); me.orbAt = me.orbAt || {};
+        if (t < (me.orbAt[k] || 0) || t < (me.stunUntil || 0)) break;
+        me.orbAt[k] = t + (k === 'p' ? 20000 : 5000); me.protUntil = 0;
+        let d = (m.d || []).map(Number); if (d.length !== 3 || d.some((v) => !Number.isFinite(v))) break;
+        const l = Math.hypot(d[0], d[1], d[2]) || 1; d = d.map((v) => v / l); const sp = k === 'p' ? 17 : 27;
+        grenades.push({ id: nextGid++, owner: me, orb: k, x: me.x + d[0] * 1.2, y: me.y + S.P.EYE + d[1] * 1.2, z: me.z + d[2] * 1.2, vx: d[0] * sp, vy: d[1] * sp, vz: d[2] * sp, fuse: k === 'p' ? 4 : 2.2 });
         break;
       }
       case 'domain': { // mage: a black dome that freezes every enemy caught inside for a few seconds
