@@ -350,7 +350,8 @@ export function getLighting(i) { return LIGHTING[((i % LIGHTING.length) + LIGHTI
 // ---- 9: Bush Meadow (open grass with a hill in the middle, lots of bushes to hide in and a few trees)
 function genMeadow() {
   const rnd = mulberry32(2024), B = builder();
-  B.shell(0x7c9a66, 0x6aa84f, 8);
+  { const W = 0x7c9a66, E = ARENA + 1; // outer walls only: the ground is a thick slab with holes in it (built below) so there can be tunnels underneath
+    B.add(0, 0, -E, 2 * ARENA + 4, 8, 2, W); B.add(0, 0, E, 2 * ARENA + 4, 8, 2, W); B.add(-E, 0, 0, 2, 8, 2 * ARENA + 4, W); B.add(E, 0, 0, 2, 8, 2 * ARENA + 4, W); }
   const G = [0x2f7d32, 0x3b9a3f, 0x24692a, 0x4aa84a];
   B.add(0, 0, 0, 18, 1.2, 18, 0x8c7a55); B.add(0, 1.2, 0, 11, 1.2, 11, 0x9c8a63); B.add(0, 2.4, 0, 5, 1.2, 5, 0xb09c70); // stepped hill
   for (const [nx, nz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) B.stairs(0, 0, nx, nz, 9, 6, 6, 0.4, 0.5, 0, 0x8c7a55);
@@ -365,19 +366,82 @@ function genMeadow() {
   }
   const bushes = []; // bushes are walk-through leaf volumes: you can stand inside and hide
   for (const sx of [1, -1]) for (const sz of [1, -1]) for (const b of list) bushes.push({ minx: b[0] * sx - b[3] / 2, maxx: b[0] * sx + b[3] / 2, minz: b[2] * sz - b[5] / 2, maxz: b[2] * sz + b[5] / 2, maxy: b[4], c: b[6] });
+  // ---- the tunnels: a maze of corridors under the grass, reached through stairs hidden in bushes and drop-down vents
+  const NC = 12, CS = 8, X0 = -NC * CS / 2, FLOOR = -7, CEIL = -3, WT = 1.2;
+  const holes = [], stairsList = [], ventList = [], glows = [];
+  const cands = placed.filter(([x, z]) => z >= 8 && z <= 34 && x >= 3);
+  for (const [x, z] of cands.slice(0, 2)) for (const sx of [1, -1]) for (const sz of [1, -1]) { // stairs: start inside a bush, run outward and down
+    const X = x * sx, Z0 = z * sz, L = 13 * 0.8, Z1 = Z0 + sz * L;
+    holes.push({ minx: X - 2, maxx: X + 2, minz: Math.min(Z0, Z1), maxz: Math.max(Z0, Z1) }); stairsList.push({ X, Z0, sz });
+  }
+  for (const [x, z] of cands.slice(2, 5)) for (const sx of [1, -1]) for (const sz of [1, -1]) { // vents: small holes you drop through
+    const ci = Math.floor((x * sx - X0) / CS), cj = Math.floor((z * sz - X0) / CS), vx = X0 + CS * ci + CS / 2, vz = X0 + CS * cj + CS / 2;
+    if (Math.abs(vx) < 11 && Math.abs(vz) < 11) continue;
+    if (holes.some((h) => vx > h.minx - 2.5 && vx < h.maxx + 2.5 && vz > h.minz - 2.5 && vz < h.maxz + 2.5)) continue;
+    holes.push({ minx: vx - 0.9, maxx: vx + 0.9, minz: vz - 0.9, maxz: vz + 0.9 }); ventList.push([vx, vz]);
+  }
+  // ground slab (3 thick) tiled around the holes
+  { const lo = -(ARENA + 4), hi = ARENA + 4, zs = [lo, hi]; for (const h of holes) zs.push(h.minz, h.maxz); zs.sort((a, b) => a - b);
+    for (let k = 0; k < zs.length - 1; k++) {
+      const za = zs[k], zb = zs[k + 1]; if (zb - za < 0.01) continue;
+      const cut = holes.filter((h) => h.minz <= za + 1e-6 && h.maxz >= zb - 1e-6).map((h) => [h.minx, h.maxx]).sort((a, b) => a[0] - b[0]);
+      let x = lo;
+      for (const [a, b] of cut) { if (a > x + 0.01) B.add((x + a) / 2, CEIL, (za + zb) / 2, a - x, 3, zb - za, 0x6aa84f, 'g'); x = Math.max(x, b); }
+      if (hi > x + 0.01) B.add((x + hi) / 2, CEIL, (za + zb) / 2, hi - x, 3, zb - za, 0x6aa84f, 'g');
+    } }
+  // tunnel floor and outer shell
+  B.add(0, -8, 0, 2 * (ARENA + 4), 1, 2 * (ARENA + 4), 0x4a3f33);
+  { const E = ARENA + 1; for (const [x, z, w, d] of [[0, -E, 2 * ARENA + 4, 2], [0, E, 2 * ARENA + 4, 2], [-E, 0, 2, 2 * ARENA + 4], [E, 0, 2, 2 * ARENA + 4]]) B.add(x, -8, z, w, 5, d, 0x5a4a38); }
+  // stairs down (each step is a solid block; 0.5 high so you just walk down)
+  for (const { X, Z0, sz } of stairsList) for (let i = 0; i < 13; i++) { const top = -(i + 1) * 0.5, zc = Z0 + sz * (i + 0.5) * 0.8; B.add(X, FLOOR, zc, 4, top - FLOOR, 0.8, i % 2 ? 0x8a7a64 : 0x7a6a56); }
+  // vent rims so you can spot them
+  for (const [vx, vz] of ventList) { B.add(vx, 0, vz - 1.15, 2.6, 0.35, 0.3, 0x3a3f46); B.add(vx, 0, vz + 1.15, 2.6, 0.35, 0.3, 0x3a3f46); B.add(vx - 1.15, 0, vz, 0.3, 0.35, 2, 0x3a3f46); B.add(vx + 1.15, 0, vz, 0.3, 0.35, 2, 0x3a3f46); }
+  // the maze itself: perfect maze + extra openings so there are loops and shortcuts
+  { const wallV = [], wallH = []; for (let i = 0; i <= NC; i++) { wallV[i] = []; wallH[i] = []; for (let j = 0; j < NC; j++) { wallV[i][j] = true; wallH[i][j] = true; } }
+    const seen = []; for (let i = 0; i < NC; i++) { seen[i] = []; for (let j = 0; j < NC; j++) seen[i][j] = false; }
+    const st = [[0, 0]]; seen[0][0] = true;
+    while (st.length) {
+      const [ci, cj] = st[st.length - 1], nb = [];
+      for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const ni = ci + di, nj = cj + dj; if (ni >= 0 && nj >= 0 && ni < NC && nj < NC && !seen[ni][nj]) nb.push([ni, nj, di, dj]); }
+      if (!nb.length) { st.pop(); continue; }
+      const [ni, nj, di, dj] = nb[(rnd() * nb.length) | 0]; seen[ni][nj] = true;
+      if (di === 1) wallV[ci + 1][cj] = false; else if (di === -1) wallV[ci][cj] = false; else if (dj === 1) wallH[cj + 1][ci] = false; else wallH[cj][ci] = false;
+      st.push([ni, nj]);
+    }
+    for (let i = 1; i < NC; i++) for (let j = 0; j < NC; j++) { if (rnd() < 0.22) wallV[i][j] = false; if (rnd() < 0.22) wallH[i][j] = false; }
+    const hitsHole = (minx, maxx, minz, maxz) => holes.some((h) => maxx > h.minx - 0.6 && minx < h.maxx + 0.6 && maxz > h.minz - 0.6 && minz < h.maxz + 0.6);
+    for (let i = 0; i <= NC; i++) { // walls running along z at x = X0 + i*CS
+      const x = X0 + i * CS; let j = 0;
+      while (j < NC) {
+        const on = (jj) => (i === 0 || i === NC || wallV[i][jj]) && !hitsHole(x - WT / 2, x + WT / 2, X0 + jj * CS, X0 + (jj + 1) * CS);
+        if (!on(j)) { j++; continue; } let j1 = j; while (j1 + 1 < NC && on(j1 + 1)) j1++;
+        B.add(x, FLOOR, X0 + (j + j1 + 1) * CS / 2, WT, CEIL - FLOOR, (j1 - j + 1) * CS + WT, 0x6b5a46); j = j1 + 1;
+      }
+    }
+    for (let j = 0; j <= NC; j++) { // walls running along x at z = X0 + j*CS
+      const z = X0 + j * CS; let i = 0;
+      while (i < NC) {
+        const on = (ii) => (j === 0 || j === NC || wallH[j][ii]) && !hitsHole(X0 + ii * CS, X0 + (ii + 1) * CS, z - WT / 2, z + WT / 2);
+        if (!on(i)) { i++; continue; } let i1 = i; while (i1 + 1 < NC && on(i1 + 1)) i1++;
+        B.add(X0 + (i + i1 + 1) * CS / 2, FLOOR, z, (i1 - i + 1) * CS + WT, CEIL - FLOOR, WT, 0x6b5a46); i = i1 + 1;
+      }
+    }
+    for (let i = 0; i < NC; i++) for (let j = 0; j < NC; j++) if ((i + j) % 2 === 0) glows.push([X0 + i * CS + CS / 2, X0 + j * CS + CS / 2, ((i * 7 + j * 3) % 3) === 0 ? 0x7ad7ff : 0xffd9a0]); }
   // a few trees: trunk + a raised leafy top you can walk under
   const trees = [[-24, -10], [24, 10], [-10, 26], [10, -26]];
   for (const [x, z] of trees) { B.add(x, 0, z, 1.6, 6, 1.6, 0x6b4423); B.add(x, 6, z, 7, 2, 7, 0x2f7d32); B.add(x, 8, z, 4, 1.4, 4, 0x3b9a3f); }
   for (const [x, z, w, d] of [[-34, 0, 2, 12], [34, 0, 2, 12], [0, -34, 12, 2], [0, 34, 12, 2]]) B.add(x, 0, z, w, 1.8, d, 0x8d8f94); // low stone walls
   const map = B.finish(9, { sky: 0x8fd0f5, fog: [60, 170], hemi: [0xffffff, 0x6aa84f, 1.8], sun: [0xfff3d6, 2.0], ground: 0x6aa84f, clouds: true });
-  map.bushes = bushes; return map;
+  map.bushes = bushes; map.glows = glows;
+  map.spawns = map.spawns.filter((sp) => !holes.some((h) => sp.x > h.minx - 1.5 && sp.x < h.maxx + 1.5 && sp.z > h.minz - 1.5 && sp.z < h.maxz + 1.5)); // nobody spawns over a hole
+  return map;
 }
 const GEN = [genZiggurat, genCanyon, genWarehouse, genFortress, genRooftops, genPit, genCourtyard, genYard, genNeonBox, genMeadow];
 const _maps = {};
 // true when a point is inside one of the map's bushes (walk-through cover you can hide in)
 export function inBush(map, x, y, z) {
   if (!map || !map.bushes) return false;
-  for (const b of map.bushes) if (x > b.minx && x < b.maxx && z > b.minz && z < b.maxz && y < b.maxy) return true;
+  for (const b of map.bushes) if (x > b.minx && x < b.maxx && z > b.minz && z < b.maxz && y > -1 && y < b.maxy) return true;
   return false;
 }
 // the pit: a sealed room far under every map where dug-down players fight 1v1

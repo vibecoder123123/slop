@@ -61,7 +61,7 @@ function send(p, obj) {
 // ------------------------------------------------------------------ one game room (ffa / 1v1 / 2v2); each has its own players, map, clock
 function createRoom(roomKey, cfg) {
 // ------------------------------------------------------------------ state
-let mapIndex = cfg.maps[Math.floor(Math.random() * cfg.maps.length)]; // start on a random map after every restart
+let mapIndex = process.env.TEST_MAP && cfg.maps.includes(Number(process.env.TEST_MAP)) ? Number(process.env.TEST_MAP) : cfg.maps[Math.floor(Math.random() * cfg.maps.length)]; // start on a random map after every restart (TEST_MAP is for automated tests only)
 let MAP = S.getMap(mapIndex);
 let boxes = MAP.boxes;
 let spawns = MAP.spawns;
@@ -644,7 +644,7 @@ function botsThink(t, dt) {
     b.vy -= S.MOVE.GRAV * dt;
     S.moveAndCollide(b, dt, boxes);
     b.x = clamp(b.x, -S.ARENA + 0.4, S.ARENA - 0.4); b.z = clamp(b.z, -S.ARENA + 0.4, S.ARENA - 0.4);
-    if (b.y < -5) { b.y = 0; }
+    if (b.y < -12) { b.y = 0; }
     if (t - b.lastDmg > 4000 && b.hp < S.MAX_HP) b.hp = Math.min(S.MAX_HP, b.hp + 8 * dt);
     b.lastAct = t;
   }
@@ -763,7 +763,7 @@ function tick() {
         { const x = Number(m.x), y = Number(m.y), z = Number(m.z);
           if (![x, y, z].every(Number.isFinite)) break;
           const stunned = Date.now() < (me.stunUntil || 0);
-          const nx = clamp(stunned ? me.x : x, -S.ARENA, S.ARENA), ny = clamp(y, me.pit ? -60 : -3, 40), nz = clamp(stunned ? me.z : z, -S.ARENA, S.ARENA);
+          const nx = clamp(stunned ? me.x : x, -S.ARENA, S.ARENA), ny = clamp(y, me.pit ? -60 : -9, 40), nz = clamp(stunned ? me.z : z, -S.ARENA, S.ARENA);
           const now = Date.now();
           const el = Math.min(1, Math.max(0.03, (now - (me.lastSt || now)) / 1000));
           const hd = Math.hypot(nx - me.x, nz - me.z);

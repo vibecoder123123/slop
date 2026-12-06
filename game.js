@@ -94,6 +94,7 @@ function loadMap(i) {
     glow(x, y + 0.45, z, c, 5, 0.2);
   }
   { const pl = new THREE.PointLight(0xffd9a0, 2.2, 0, 1.6); pl.position.set(PIT.x, PIT.y + 7, PIT.z); lightGroup.add(pl); } // lights the pit room
+  for (const [x, z, c] of MAP.glows || []) { const m = new THREE.Mesh(BOXGEO, new THREE.MeshBasicMaterial({ color: c })); m.scale.set(1.8, 0.12, 1.8); m.position.set(x, -3.08, z); worldGroup.add(m); } // ceiling lights down in the tunnels
   for (const b of MAP.bushes || []) { // bushes: leafy, walk-through, see-through from inside
     const w = b.maxx - b.minx, d = b.maxz - b.minz, h = b.maxy;
     const m = new THREE.Mesh(BOXGEO, new THREE.MeshLambertMaterial({ color: b.c, transparent: true, opacity: 0.88, side: THREE.DoubleSide }));
@@ -1474,7 +1475,7 @@ function updateMe(dt) {
   if (gliding && me.onGround && glideGrace <= 0) endGlide(); // touching down ends the glide
   if (me.y > 36) { me.y = 36; if (me.vy > 0) me.vy = 0; }
   me.x = clamp(me.x, -ARENA + 0.4, ARENA - 0.4); me.z = clamp(me.z, -ARENA + 0.4, ARENA - 0.4);
-  if (me.y < -3 && !me.pit && !ug) { me.y = 0; me.vy = 0; }
+  if (me.y < -12 && !me.pit && !ug) { me.y = 0; me.vy = 0; }
   const hs = Math.hypot(me.vx, me.vz);
   if (me.onGround && hs > 2) { stepT -= dt * (hs / 6); if (stepT <= 0) { stepT = 0.38; sfx.step(); } }
   // secret mode: the mace is always in hand, left click swings it like a sword
