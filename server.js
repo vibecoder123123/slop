@@ -189,6 +189,7 @@ function damage(v, a, dmg, hs, wid) {
   if (v.state !== 'alive' || t < v.protUntil) return;
   if (v.secret && (t < (v.airUntil || 0) || (v.fall || 0) > 1 || t < (v.landAt || 0) + 500)) return; // mace users are immune the whole time they are airborne (rising or falling, bots and players alike) and for a moment after landing
   if (a !== v && ally(a, v)) return; // no friendly fire
+  if (v.plane && v.pfly && a !== v) { dmg = 9999; v.shield = 0; } // a plane dies to any single hit
   if (a.bot) dmg *= 0.6; // bots hit softer than players (shotguns especially were brutal at point blank)
   const at = cfg.tiers ? S.tierFor(a.streak) : null;
   if (at && a !== v) dmg *= at.dmg;
