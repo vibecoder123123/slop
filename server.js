@@ -23,9 +23,12 @@ const FILES = {
 };
 const THREE_DIR = path.join(__dirname, 'node_modules', 'three', 'build');
 
+// Kill switch: the game is offline while a file named DOWN exists next to server.js (or env GAME_DOWN=1). Delete the file and redeploy to bring it back.
+const isDown = () => process.env.GAME_DOWN === '1' || fs.existsSync(path.join(__dirname, 'DOWN'));
 const server = http.createServer((req, res) => {
   const url = (req.url || '/').split('?')[0];
   if (url === '/healthz') { res.writeHead(200, { 'Content-Type': 'text/plain' }); res.end('ok'); return; }
+  if (isDown()) { res.writeHead(503, { 'Content-Type': 'text/html; charset=utf-8', 'Retry-After': '3600' }); res.end('<!doctype html><title>Offline</title><body style="font-family:sans-serif;background:#111;color:#eee;display:grid;place-items:center;height:100vh;margin:0"><h1>Offline for now</h1></body>'); return; }
   let file = null, type = null, cache = 'no-cache';
   if (FILES[url]) { file = path.join(__dirname, FILES[url][0]); type = FILES[url][1]; }
   else if (url.startsWith('/three/')) {
@@ -711,6 +714,7 @@ const wss = new WebSocketServer({ server, maxPayload: 8192, perMessageDeflate: f
 // ban list: env BANNED = comma-separated names and/or IPs (case-insensitive). Joins are logged with name + IP so you can see who to ban.
 const BANNED = String(process.env.BANNED || '').toLowerCase().split(',').map((x) => x.trim()).filter(Boolean);
 wss.on('connection', (ws, req) => {
+  if (isDown()) { try { ws.close(); } catch {} return; }
   let me = null, room = null;
   const ip = String((req && req.headers && req.headers['x-forwarded-for'] || (req && req.socket && req.socket.remoteAddress) || '')).split(',')[0].trim().toLowerCase();
   ws.isAlive = true;
