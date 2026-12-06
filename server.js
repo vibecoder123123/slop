@@ -255,7 +255,7 @@ function kill(v, a, wid, hs) {
     }
   }
   if (a !== v && a.bot) { // bots build killstreaks too (buffs only, no coins, no ranking)
-    a.streak = Math.min(a.streak + 1, 12);
+    a.streak = Math.min(a.streak + 1, 12); // bots stop at 12
     const tier = S.tierFor(a.streak);
     if (tier && tier.at === a.streak) { a.hp = Math.min(S.MAX_HP, a.hp + 25); if (tier.over) a.shield = Math.max(a.shield, tier.over); }
   }

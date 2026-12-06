@@ -54,6 +54,8 @@ export const TIERS = [
 export function tierFor(streak) {
   let t = null;
   for (const x of TIERS) if (streak >= x.at) t = x;
+  // past 15 kills every extra kill adds +2% damage on top of Unstoppable (up to +80% at 40 kills), no extra speed or healing
+  if (t && streak > 15) { const extra = Math.min(streak, 40) - 15; t = { ...t, dmg: t.dmg + extra * 0.02, name: 'Unstoppable +' + (streak - 15) }; }
   return t;
 }
 
