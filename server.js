@@ -620,10 +620,10 @@ function botsThink(t, dt) {
 
 // ------------------------------------------------------------------ tick
 function clearModes(me, keep) { // the plane, dig sword, mage and melee modes replace each other
-  if (keep !== 'secret' && me.secret) { me.secret = false; send(me, { t: 'unlocked', on: 0 }); }
-  if (keep !== 'plane' && me.plane) { me.plane = false; me.pfly = 0; send(me, { t: 'unlocked', on: 0, plane: 1 }); }
-  if (keep !== 'dig' && me.dig) { if (me.ug) surfaceDig(me, true); me.dig = false; send(me, { t: 'unlocked', on: 0, dig: 1 }); }
-  if (keep !== 'mage' && me.mage) { me.mage = false; me.fly = 0; send(me, { t: 'unlocked', on: 0, mage: 1 }); }
+  if (keep !== 'secret' && me.secret) { me.secret = false; send(me, { t: 'unlocked', on: 0, auto: 1 }); }
+  if (keep !== 'plane' && me.plane) { me.plane = false; me.pfly = 0; send(me, { t: 'unlocked', on: 0, plane: 1, auto: 1 }); }
+  if (keep !== 'dig' && me.dig) { if (me.ug) surfaceDig(me, true); me.dig = false; send(me, { t: 'unlocked', on: 0, dig: 1, auto: 1 }); }
+  if (keep !== 'mage' && me.mage) { me.mage = false; me.fly = 0; send(me, { t: 'unlocked', on: 0, mage: 1, auto: 1 }); }
 }
 let pit = null; // one dug-out 1v1 pit per room at a time
 function surfaceDig(p, forced) {

@@ -418,6 +418,7 @@ function onMsg(m) {
     case 'boom': onBoom(m); break;
     case 'bombok': if (m.k === 'n') nukeCd = m.cd; else bombCd = m.cd; break;
     case 'unlocked':
+      if (m.auto) { if (m.mage) setMage(false); else if (m.dig) setDig(false); else if (m.plane) setPlane(false); else setSecret(false); break; } // another mode took over: switch this one off quietly
       if (m.mage) {
         setMage(!!m.on);
         if (pendingCode) {
