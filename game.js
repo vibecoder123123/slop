@@ -285,7 +285,7 @@ const grenadeMat = new THREE.MeshLambertMaterial({ color: 0x2f4f2f });
 const windGeo = new THREE.IcosahedronGeometry(0.22, 0);
 const windMat = new THREE.MeshBasicMaterial({ color: 0xcdf3ff });
 function bombMesh(k) {
-  const nuke = k === 3, m = new THREE.Mesh(new THREE.CylinderGeometry(nuke ? 0.5 : 0.17, nuke ? 0.5 : 0.17, nuke ? 1.9 : 0.75, 10), nuke ? new THREE.MeshBasicMaterial({ color: 0xff9a1f }) : new THREE.MeshLambertMaterial({ color: 0x2a2f36 }));
+  const nuke = k === 3, m = new THREE.Mesh(new THREE.CylinderGeometry(nuke ? 0.8 : 0.3, nuke ? 0.8 : 0.3, nuke ? 3 : 1.2, 10), nuke ? new THREE.MeshBasicMaterial({ color: 0xff9a1f }) : new THREE.MeshLambertMaterial({ color: 0x2a2f36 }));
   return m;
 }
 
@@ -596,6 +596,16 @@ function updateChud(dt) {
 
 // ------------------------------------------------------------------ elytra : Space in the air = glide, F = infinite fireworks
 const flashEl = (() => { const d = document.createElement('div'); d.style.cssText = 'position:fixed;inset:0;background:#fff;opacity:0;pointer-events:none;z-index:15'; document.body.appendChild(d); return d; })();
+const nukeBalls = [];
+function updateNukeBalls(dt) {
+  for (let i = nukeBalls.length - 1; i >= 0; i--) {
+    const n = nukeBalls[i]; n.t += dt; const k = Math.min(1, n.t / 2.5);
+    if (n.stem) { n.ball.scale.set(6 + k * 8, 10 + k * 70, 6 + k * 8); n.ball.position.y = n.y0 + n.ball.scale.y / 2; }
+    else { const r = 6 + k * 70; n.ball.scale.set(r, r * 0.8, r); n.ball.position.y += dt * 12; }
+    n.ball.material.opacity = Math.max(0, (n.stem ? 0.85 : 0.9) * (1 - Math.max(0, n.t - 1.5) / 2.5));
+    if (n.t > 4) { scene.remove(n.ball); nukeBalls.splice(i, 1); }
+  }
+}
 let planeOn = false, bombCd = 0, nukeCd = 0, planeSelf = null, planeBank = 0, nukeFlash = 0, planeHud = null;
 function setPlane(on) {
   planeOn = on; save.planeOn = on; persist();
@@ -772,6 +782,10 @@ function onBoom(m) {
     setTimeout(() => sfx.boom(), 150); setTimeout(() => sfx.boom(), 320);
     shake = Math.max(shake, 2.2 * Math.max(0.25, 1 - d / 120));
     nukeFlash = 1;
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), new THREE.MeshBasicMaterial({ color: 0xffa31a, transparent: true, opacity: 0.9 }));
+    ball.position.set(m.x, m.y + 2, m.z); scene.add(ball); nukeBalls.push({ ball, t: 0 });
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 16), new THREE.MeshBasicMaterial({ color: 0xff6a1a, transparent: true, opacity: 0.85 }));
+    stem.position.set(m.x, m.y, m.z); scene.add(stem); nukeBalls.push({ ball: stem, t: 0, stem: true, y0: m.y });
   } else if (m.r) {
     for (let i = 0; i < 3; i++) spawnExplosion(m.x + (Math.random() - 0.5) * 5, m.y + Math.random() * 2, m.z + (Math.random() - 0.5) * 5);
     if (d < 40) shake = Math.max(shake, 0.9 * (1 - d / 40));
@@ -1281,7 +1295,7 @@ function frame() {
   const dt = Math.min(0.05, (t - last) / 1000); last = t; time += dt;
   fpsN++; fpsT += dt; if (fpsT >= 1) { fps = fpsN; fpsN = 0; fpsT = 0; }
   if (me.alive) updateMe(dt); else { updateLobbyCam(dt); gliding = false; }
-  bombCd -= dt; nukeCd -= dt;
+  bombCd -= dt; nukeCd -= dt; updateNukeBalls(dt);
   if (planeOn && planeHud) planeHud.textContent = '✈️ C BOMB' + (bombCd > 0 ? ' …' : '') + '   ·   F NUKE' + (nukeCd > 0 ? ' ' + Math.ceil(nukeCd) + 's' : ' READY') + '   ·   A/D turn  W/S speed';
   if (planeSelf && !me.alive) planeSelf.visible = false; else if (planeSelf) planeSelf.visible = planeOn;
   if (nukeFlash > 0) { nukeFlash -= dt * 0.8; flashEl.style.opacity = Math.max(0, nukeFlash); } else if (flashEl.style.opacity !== '0') flashEl.style.opacity = 0;

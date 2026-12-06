@@ -365,14 +365,14 @@ function stepGrenades(dt) {
   grenades = keep;
 }
 function bombBlast(g) {
-  const nuke = !!g.nuke, R = nuke ? 32 : 7, D = nuke ? 600 : 90;
+  const nuke = !!g.nuke, R = nuke ? 1000 : 7, D = nuke ? 9999 : 90; // the nuke reaches the whole map
   broadcast({ t: 'boom', x: r2(g.x), y: r2(Math.max(0.2, g.y)), z: r2(g.z), r: R, nuke: nuke ? 1 : 0 });
   for (const q of players.values()) {
     if (q.state !== 'alive' || q === g.owner) continue;
     const d = Math.hypot(q.x - g.x, q.y + 0.9 - g.y, q.z - g.z);
     if (d >= R) continue;
     if (!nuke && d > 0.4 && S.rayWorld(boxes, g.x, Math.max(0.3, g.y), g.z, (q.x - g.x) / d, (q.y + 0.9 - Math.max(0.3, g.y)) / d, (q.z - g.z) / d, d - 0.2) >= 0) continue; // bombs are blocked by cover, the nuke is not
-    damage(q, g.owner, D * (1 - (nuke ? d * 0.6 : d) / (nuke ? R : R)), false, nuke ? 'nuke' : 'bomb');
+    damage(q, g.owner, nuke ? D : D * (1 - d / R), false, nuke ? 'nuke' : 'bomb');
   }
 }
 function explode(g) {
