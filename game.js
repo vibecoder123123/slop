@@ -675,7 +675,7 @@ function doDigDash() {
   if (!digOn || !me.alive || !locked || dashCd > 0) return;
   dashCd = 1.2; viewBasis(); const hl = Math.hypot(_f.x, _f.z) || 1; dashDir = [_f.x / hl, _f.z / hl]; dashT = 0.3; kick = 0.3; sfx.firework && sfx.firework();
 }
-function doSword() { swordCd = 0.28; viewBasis(); send({ t: 'sword', d: [r3(_f.x), r3(_f.y), r3(_f.z)] }); swingT = 0.001; sfx.click(); kick = 0.4; }
+function doSword() { swordCd = 0.28; if (swingT <= 0) swingT = 0.001; else if (swingT > 0.2) swingT = 0.001; viewBasis(); send({ t: 'sword', d: [r3(_f.x), r3(_f.y), r3(_f.z)] }); swingT = 0.001; sfx.click(); }
 function ugStep(dt) { // moving through the dirt: no walls, just the arena edge
   const fw = locked ? (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0) : 0, st = locked ? (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0) : 0;
   let vx, vz;
@@ -799,8 +799,8 @@ function updateMelee(dt) {
     if (ug) { mvm.visible = false; return; }
     setMvmKind('sword'); mvm.visible = true;
     if (swingT > 0) {
-      swingT += dt; const k = Math.min(1, swingT / 0.22);
-      mvm.position.set(0.3 - Math.sin(k * Math.PI) * 0.25, -0.26, -0.5 - Math.sin(k * Math.PI) * 0.25); mvm.rotation.set(-0.5 + Math.sin(k * Math.PI) * 0.9, Math.sin(k * Math.PI) * 0.9, 0.5 - k * 1.1);
+      swingT += dt; const k = Math.min(1, swingT / 0.27);
+      const sn = Math.sin(k * Math.PI); mvm.position.set(0.32 - sn * 0.28, -0.34 + sn * 0.04, -0.62 - sn * 0.2); mvm.rotation.set(-0.5 + sn * 0.5, 0.1 + sn * 0.7, 0.5 - sn * 1.0);
       if (k >= 1) swingT = 0;
     } else { mvm.position.set(0.32, -0.34 + Math.sin(time * 1.8) * 0.012, -0.55); mvm.rotation.set(-0.5, 0.1, 0.5); }
     return;

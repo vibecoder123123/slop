@@ -601,7 +601,8 @@ function surfaceDig(p, forced) {
   p.ug = 0; p.y = 0; p.peakY = 0; p.fall = 0; p.digCd = t + 6000; p.protUntil = 0;
   send(p, { t: 'dug', ug: 0, x: r2(p.x), z: r2(p.z) });
   if (pit || p.state !== 'alive') return;
-  const R = 7, vs = [...players.values()].filter((q) => q !== p && q.state === 'alive' && !q.ug && !q.pit && !ally(p, q) && Math.hypot(q.x - p.x, q.z - p.z) <= R && q.y < 3);
+  const R = 7, vs = [...players.values()].filter((q) => q !== p && q.state === 'alive' && !q.ug && !q.pit && !ally(p, q) && Math.hypot(q.x - p.x, q.z - p.z) <= R); // anyone inside the circle, any height
+  vs.sort((a, b) => (a.hp + (a.shield || 0)) - (b.hp + (b.shield || 0))); vs.length = Math.min(vs.length, 1); // 1v1: only the weakest gets dragged down
   if (!vs.length) return;
   pit = { owner: p, victims: vs, until: t + 25000, ret: { x: p.x, z: p.z } };
   const place = (q, x, z, owner) => { q.pit = 1; q.x = x; q.y = S.PIT.y; q.z = z; q.peakY = q.y; q.fall = 0; q.protUntil = 0; q.lastSt = Date.now(); send(q, { t: 'pit', on: 1, x, y: q.y, z, owner: owner ? 1 : 0 }); };
@@ -748,9 +749,10 @@ function tick() {
         for (const q of players.values()) {
           if (q === me || q.state !== 'alive' || q.ug || ally(me, q) || !!q.pit !== !!me.pit) continue;
           const cx = q.x - ox, cy = q.y + 0.9 - oy, cz = q.z - oz, dd = Math.hypot(cx, cy, cz) || 1;
-          if (dd > 3.8 || (cx * d[0] + cy * d[1] + cz * d[2]) / dd < 0.4) continue;
-          if (S.rayWorld(boxes, ox, oy, oz, cx / dd, cy / dd, cz / dd, dd - 0.3) >= 0) continue;
-          if (dd < bd) { bd = dd; best = q; }
+          if (dd > 4.8 || (cx * d[0] + cy * d[1] + cz * d[2]) / dd < 0.1) continue; // wide slash: roughly 160 degrees in front
+          const hy = q.y + 1.5 - oy, dh = Math.hypot(cx, hy, cz) || 1;
+          if (S.rayWorld(boxes, ox, oy, oz, cx / dd, cy / dd, cz / dd, dd - 0.3) >= 0 && S.rayWorld(boxes, ox, oy, oz, cx / dh, hy / dh, cz / dh, dh - 0.3) >= 0) continue;
+          const hpv = q.hp + (q.shield || 0); if (hpv < bd) { bd = hpv; best = q; } // weakest target in reach
         }
         if (best) damage(best, me, 75, false, 'sword');
         break;
