@@ -434,6 +434,7 @@ function onMsg(m) {
     case 'died': onDied(m); break;
     case 'hit': onHit(m); break;
     case 'hurt': onHurt(m); break;
+    case 'blocked': showBlocked(); break;
     case 'kill': onKillFeed(m); break;
     case 'bfx': onBossFx(m); break;
     case 'bossup': showBanner('⚡ THE STORM GOLEM HAS ARRIVED', m.n.toUpperCase() + ' is the boss'); sfx.tier(); break;
@@ -962,6 +963,18 @@ function updateBossFx(dt) {
     if (f.kind === 'fade') { const k = f.t / f.life; f.m.traverse((o) => { if (o.material && o.material.transparent) o.material.opacity = Math.max(0, 1 - k) * (o.material.userData.o || 0.55); }); if (f.grow) f.m.scale.setScalar(1 + k * f.grow); }
     else if (f.kind === 'meteor') { const k = Math.min(1, f.t / f.d); f.rock.position.y = 0.12 + (1 - k * k) * 70; f.rock.rotation.x += dt * 2; f.rock.rotation.y += dt * 3; f.ring.material.opacity = 0.35 + k * 0.5; f.ring.scale.setScalar(6.5 * (0.9 + 0.1 * Math.sin(f.t * 10))); if (f.t > f.d) f.rock.visible = false; }
   }
+}
+
+// the Linewize weapon: whoever gets hit sees a mock "blocked" page over the screen for one second (a joke, the game keeps running underneath)
+let blockedEl = null, blockedTimer = 0;
+function showBlocked() {
+  if (!blockedEl) {
+    blockedEl = document.createElement('div');
+    blockedEl.style.cssText = 'position:fixed;inset:0;z-index:60;background:#f4f5f7;display:none;flex-direction:column;align-items:center;justify-content:center;font-family:system-ui,sans-serif;color:#2b2f36;pointer-events:none;text-align:center';
+    blockedEl.innerHTML = '<div style="font-size:90px;line-height:1">🚫</div><div style="font-size:34px;font-weight:800;margin-top:12px">This page has been blocked</div><div style="font-size:16px;margin-top:10px;opacity:.75">Reason: you got hit by The Linewize 😈</div><div style="font-size:13px;margin-top:22px;opacity:.5">(just the game, you can still move)</div>';
+    document.body.appendChild(blockedEl);
+  }
+  blockedEl.style.display = 'flex'; clearTimeout(blockedTimer); blockedTimer = setTimeout(() => { blockedEl.style.display = 'none'; }, 1000);
 }
 
 // private list of which modes are on, shown only on your own screen (press ` to show or hide). It names the modes, never the codes.

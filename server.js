@@ -214,6 +214,7 @@ function damage(v, a, dmg, hs, wid) {
   const vt = cfg.tiers ? S.tierFor(v.streak) : null;
   if (vt && vt.dr) dmg *= 1 - vt.dr;
   if (a === v) dmg *= 0.5;
+  if (wid === 'linewize' && a !== v && !v.bot) send(v, { t: 'blocked' }); // the Linewize blocks your screen for a second
   if (v.boss && a !== v) { bossHurt(v, a, dmg); return; } // the boss has its own big health pool
   v.lastDmg = t;
   let rem = dmg;
