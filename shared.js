@@ -9,7 +9,7 @@ export const ROUND_SECONDS = 300;
 export const BREAK_SECONDS = 15;
 export const MAX_HP = 100;
 // raid boss (the Storm Golem): one player turns into it with a secret code. Its health is kept apart from the normal 100 hp.
-export const BOSS = { SIZE: 3, HP: 6000, CAP: 120, HW: 0.9, WS: 2.4, SHIELD_MS: 4500, CD: { slam: 1.4, sweep: 1.1, meteor: 9, beam: 7, leap: 6, chain: 5, shield: 14 } };
+export const BOSS = { SIZE: 3, HP: 20000, CAP: 150, HW: 0.8, WS: 2.4, SHIELD_MS: 6000, CD: { slam: 1.3, sweep: 1.0, meteor: 9, beam: 7, leap: 6, chain: 5, shield: 14, smite: 8, vortex: 11, nova: 13 } };
 export const RESPAWN_MS = 2500;
 export const SPAWN_PROTECT_MS = 2500;
 export const MAX_PLAYERS = 24;

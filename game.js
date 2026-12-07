@@ -230,8 +230,8 @@ function updateRemotes(dt) {
     const info = roster.get(e.id);
     updateTag(e.tag, info ? info.name : '...', (e.fl & 4096) ? bossInfo.hp / bossInfo.max * 100 : e.hp + e.sh * 0.0, e.streak, info && myTeam >= 0 && info.team >= 0 ? (info.team === myTeam ? '#5dff7a' : '#ff6b5a') : '#fff');
     const dist = Math.hypot(s.x - me.x, s.z - me.z);
-    e.tag.sprite.visible = dist < 70 && !(radar && false) && !(e.fl & 128) && !(e.fl & 2048);
-    e.model.group.visible = !(e.fl & 128) && (!(e.fl & 2048) || dist < 5); // someone hiding in a bush only shows when you're right next to them
+    e.tag.sprite.visible = dist < 70 && !(radar && false) && !(e.fl & 128) && !(e.fl & 2048 && !(e.fl & 4096));
+    e.model.group.visible = !(e.fl & 128) && (!(e.fl & 2048) || (e.fl & 4096) || dist < 5); // someone hiding in a bush only shows when you're right next to them
     e.model.setMage(!!(e.fl & 512)); e.model.inf.visible = !!(e.fl & 1024); if (e.fl & 1024) e.model.inf.rotation.y += dt;
     if (e.fl & 512) { e.model.mageOrbs.rotation.y += dt * (e.fl & 256 ? 5 : 2.2); e.model.mageG.position.y = (e.fl & 256) ? 0.15 + Math.sin(time * 3) * 0.08 : 0; if ((e.fl & 256) && Math.random() < dt * 25) spawnBurst(s.x, s.y + 0.4, s.z, [0xb36bff, 0x5ec8ff, 0xffffff], 2, 1.4, 0.14); }
     { const isB = !!(e.fl & 4096); e.model.setBoss(isB);
@@ -471,8 +471,8 @@ function onMsg(m) {
         setBoss(!!m.on);
         if (pendingCode) {
           if (m.on) save.bossCode = pendingCode; persist(); pendingCode = '';
-          notice(m.on ? '⚡ STORM GOLEM: LMB slam · RMB sweep · Q meteors · E beam · R leap · C chain · F shield' : '⚡ Storm Golem OFF', m.on ? '#45e8ff' : '#ffd23f');
-          $('codeMsg').textContent = m.on ? '✅ STORM GOLEM ON: LMB slam · RMB sweep · Q meteors · E beam · R leap · C chain · F shield (enter code again to switch off)' : '⚡ Storm Golem OFF (enter code again to switch on)';
+          notice(m.on ? '⚡ STORM GOLEM: LMB slam · RMB sweep · Q meteors · E beam · R leap · C chain · F shield · X smite · G vortex · Z nova' : '⚡ Storm Golem OFF', m.on ? '#45e8ff' : '#ffd23f');
+          $('codeMsg').textContent = m.on ? '✅ STORM GOLEM ON: LMB slam · RMB sweep · Q meteors · E beam · R leap · C chain · F shield · X smite · G vortex · Z nova (enter code again to switch off)' : '⚡ Storm Golem OFF (enter code again to switch on)';
         } break;
       }
       if (m.mage) {
@@ -834,7 +834,7 @@ function updateMageFx(dt) {
     const u = gm.userData; u.t += dt; const k = Math.min(1, u.t / 0.7), e = 1 - Math.pow(1 - k, 3);
     gm.scale.setScalar(Math.max(0.02, e)); u.pts.rotation.y += dt * 0.25; u.edge.rotation.y -= dt * 0.12; u.edge.material.opacity = 0.25 + Math.sin(u.t * 3) * 0.1;
   }
-  { const hid = me.alive && !ug && inBush(MAP, me.x, me.y, me.z); if (!bushHud) { bushHud = document.createElement('div'); bushHud.textContent = '🌿 HIDDEN'; bushHud.style.cssText = 'position:fixed;left:50%;top:150px;transform:translateX(-50%);padding:4px 12px;background:rgba(20,70,30,.7);color:#bfffc4;font:700 14px system-ui,sans-serif;border-radius:8px;z-index:20;display:none'; document.body.appendChild(bushHud); } bushHud.style.display = hid ? 'block' : 'none'; }
+  { const hid = me.alive && !ug && !bossOn && inBush(MAP, me.x, me.y, me.z); if (!bushHud) { bushHud = document.createElement('div'); bushHud.textContent = '🌿 HIDDEN'; bushHud.style.cssText = 'position:fixed;left:50%;top:150px;transform:translateX(-50%);padding:4px 12px;background:rgba(20,70,30,.7);color:#bfffc4;font:700 14px system-ui,sans-serif;border-radius:8px;z-index:20;display:none'; document.body.appendChild(bushHud); } bushHud.style.display = hid ? 'block' : 'none'; }
   blinkCd -= dt; shockCd -= dt; domCd -= dt; infCd -= dt; orbCd.b -= dt; orbCd.r -= dt; orbCd.p -= dt;
   if (mageOn && mageHud) mageHud.innerHTML = '🔮 C BLINK · F FLY' + (flying ? ' ON' : '') + ' · X SHOCK · G DOMAIN<br>T <span style="color:#4db8ff">PULL</span> · Y <span style="color:#ff6b7a">PUSH</span> · U <span style="color:#d9a6ff">PURPLE</span> · H INFINITY';
 }
@@ -862,13 +862,13 @@ function doDomain() { if (!mageReady() || domCd > 0) return; send({ t: 'domain' 
 // ------------------------------------------------------------------ raid boss: the Storm Golem (7 moves, third person, huge health bar)
 let bossOn = false, bossL = false, bossR = false, bossLeap = 0, golemSelf = null, bossAnimSelf = null, bossHudEl = null, bossBarEl = null, bossStepSp;
 const bossCd = {}, bossInfo = { on: false, id: 0, hp: 0, max: 1, sh: 0 }, bossBeams = new Set(), bossBeamMeshes = new Map(), bossFx = [];
-const BOSS_MOVES = [['slam', 'LMB', 'Slam'], ['sweep', 'RMB', 'Sweep'], ['meteor', 'Q', 'Meteors'], ['beam', 'E', 'Beam'], ['leap', 'R', 'Leap'], ['chain', 'C', 'Chain'], ['shield', 'F', 'Shield']];
+const BOSS_MOVES = [['slam', 'LMB', 'Slam'], ['sweep', 'RMB', 'Sweep'], ['meteor', 'Q', 'Meteors'], ['beam', 'E', 'Beam'], ['leap', 'R', 'Leap'], ['chain', 'C', 'Chain'], ['shield', 'F', 'Shield'], ['smite', 'X', 'Smite'], ['vortex', 'G', 'Vortex'], ['nova', 'Z', 'Nova']];
 const STORM = 0x45e8ff;
 function ensureBossUi() {
   if (bossHudEl) return;
   bossHudEl = document.createElement('div'); bossHudEl.style.cssText = 'position:fixed;left:50%;bottom:112px;transform:translateX(-50%);display:none;gap:6px;z-index:20;font:700 11px system-ui,sans-serif;color:#dff8ff';
   for (const [k, key, name] of BOSS_MOVES) {
-    const c = document.createElement('div'); c.dataset.k = k; c.style.cssText = 'position:relative;width:62px;height:54px;border-radius:8px;background:rgba(10,20,35,.78);border:1px solid #45e8ff;text-align:center;overflow:hidden';
+    const c = document.createElement('div'); c.dataset.k = k; c.style.cssText = 'position:relative;width:56px;height:54px;border-radius:8px;background:rgba(10,20,35,.78);border:1px solid #45e8ff;text-align:center;overflow:hidden';
     c.innerHTML = '<div style="margin-top:6px;font-size:13px;color:#45e8ff">' + key + '</div><div style="margin-top:3px">' + name + '</div><div class="cdo" style="position:absolute;left:0;right:0;bottom:0;height:0;background:rgba(0,0,0,.62)"></div><div class="cdt" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:18px"></div>';
     bossHudEl.appendChild(c);
   }
@@ -906,7 +906,7 @@ function onBossFx(m) {
   const own = m.id === myId, e = own ? null : remotes.get(m.id);
   const near = (x, z, r, amt) => { const d = Math.hypot(x - me.x, z - me.z); if (d < r) shake = Math.max(shake, amt * (1 - d / r)); };
   switch (m.k) {
-    case 'slam': case 'sweep': case 'meteor': case 'beam': case 'leap': case 'chain': case 'shield': { const a = { k: m.k, t0: time }; if (own) bossAnimSelf = a; else if (e) e.banim = a; if (m.k === 'shield') sfx.firework && sfx.firework(); break; }
+    case 'slam': case 'sweep': case 'meteor': case 'beam': case 'leap': case 'chain': case 'shield': case 'smite': case 'vortex': case 'nova': { const a = { k: m.k, t0: time }; if (own) bossAnimSelf = a; else if (e) e.banim = a; if (m.k === 'shield') sfx.firework && sfx.firework(); break; }
     case 'slamhit': addRing(m.x, m.y + 0.2, m.z, 18, STORM, 0.75); addRing(m.x, m.y + 0.5, m.z, 9, 0xffffff, 0.5); spawnBurst(m.x, m.y + 0.5, m.z, [0x7a8aa8, STORM, 0xffffff], 30, 10, 0.3); sfx.boom(); near(m.x, m.z, 45, 0.9); break;
     case 'sweephit': {
       const g = new THREE.Group(); g.position.set(m.x, m.y + 0.4, m.z); g.rotation.y = m.yaw + Math.PI / 2;
@@ -927,6 +927,12 @@ function onBossFx(m) {
     case 'beamon': bossBeams.add(m.id); sfx.boom(); break;
     case 'beamoff': { bossBeams.delete(m.id); const b = bossBeamMeshes.get(m.id); if (b) b.visible = false; break; }
     case 'stomp': addRing(m.x, m.y + 0.2, m.z, 17, STORM, 0.7); addRing(m.x, m.y + 0.5, m.z, 10, 0xffffff, 0.5); addRing(m.x, m.y + 0.8, m.z, 5, 0xb36bff, 0.4); spawnBurst(m.x, m.y + 0.6, m.z, [0x7a8aa8, STORM, 0xffffff], 40, 12, 0.34); sfx.boom(); near(m.x, m.z, 65, 1.2); break;
+    case 'shieldburst': addRing(m.x, m.y + 0.3, m.z, 9, 0xffffff, 0.6); addRing(m.x, m.y + 1.5, m.z, 6, 0x9aa8ff, 0.5); spawnBurst(m.x, m.y + 3, m.z, [0xffffff, 0x9aa8ff, STORM], 36, 9, 0.3); near(m.x, m.z, 30, 0.7); break;
+    case 'smite': { const g = new THREE.Group(); g.position.set(m.x, m.y + 0.12, m.z); const ring = new THREE.Mesh(new THREE.RingGeometry(0.8, 1, 36), new THREE.MeshBasicMaterial({ color: 0xffe14a, transparent: true, opacity: 0.8, side: THREE.DoubleSide, depthWrite: false })); ring.rotation.x = -Math.PI / 2; ring.scale.setScalar(4); g.add(ring); scene.add(g); bossFx.push({ m: g, t: 0, life: m.d, kind: 'fade' }); break; }
+    case 'smitehit': { const g = new THREE.Group(); const col = new THREE.Mesh(BOXGEO, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 1 })); col.scale.set(1.4, 90, 1.4); col.position.set(m.x, m.y + 45, m.z); const col2 = new THREE.Mesh(BOXGEO, new THREE.MeshBasicMaterial({ color: STORM, transparent: true, opacity: 0.5 })); col2.scale.set(4, 90, 4); col2.position.copy(col.position); g.add(col, col2); scene.add(g); bossFx.push({ m: g, t: 0, life: 0.45, kind: 'fade' }); addRing(m.x, m.y + 0.2, m.z, 5, 0xffe14a, 0.5); spawnBurst(m.x, m.y + 1, m.z, [0xffffff, STORM, 0xffe14a], 30, 11, 0.3); sfx.boom(); near(m.x, m.z, 40, 0.8); break; }
+    case 'vortexon': for (let i = 0; i < 5; i++) addRing(m.x, m.y + 0.3 + i * 0.4, m.z, 26 - i * 4, 0xb36bff, 2.0 + i * 0.1); spawnBurst(m.x, m.y + 2, m.z, [0xb36bff, STORM], 30, 6, 0.4); near(m.x, m.z, 40, 0.5); break;
+    case 'vortexblast': addRing(m.x, m.y + 0.2, m.z, 26, 0xb36bff, 0.8); addRing(m.x, m.y + 0.5, m.z, 13, 0xffffff, 0.6); spawnBurst(m.x, m.y + 2, m.z, [0xb36bff, STORM, 0xffffff], 60, 16, 0.4); sfx.boom(); near(m.x, m.z, 70, 1.5); break;
+    case 'novahit': { for (let i = 0; i < 12; i++) { const a = i / 12 * Math.PI * 2; boltFx([[m.x, m.y + 3, m.z], [m.x + Math.cos(a) * 32, m.y + 2, m.z + Math.sin(a) * 32]]); } addRing(m.x, m.y + 0.3, m.z, 34, STORM, 0.8); addRing(m.x, m.y + 1, m.z, 20, 0xffffff, 0.6); sfx.boom(); near(m.x, m.z, 80, 1.4); break; }
     case 'chainhit': boltFx(m.pts); sfx.boom(); break;
   }
 }
@@ -982,8 +988,8 @@ let blockedEl = null, blockedTimer = 0;
 function showBlocked() {
   if (!blockedEl) {
     blockedEl = document.createElement('div');
-    blockedEl.style.cssText = 'position:fixed;inset:0;z-index:60;background:#f4f5f7;display:none;flex-direction:column;align-items:center;justify-content:center;font-family:system-ui,sans-serif;color:#2b2f36;pointer-events:none;text-align:center';
-    blockedEl.innerHTML = '<div style="font-size:90px;line-height:1">🚫</div><div style="font-size:34px;font-weight:800;margin-top:12px">This page has been blocked</div><div style="font-size:16px;margin-top:10px;opacity:.75">Reason: you got hit by The Linewize 😈</div><div style="font-size:13px;margin-top:22px;opacity:.5">(just the game, you can still move)</div>';
+    blockedEl.style.cssText = 'position:fixed;inset:0;z-index:60;background:#e9edf2;display:none;align-items:center;justify-content:center;font-family:system-ui,sans-serif;color:#26323f;pointer-events:none;text-align:center';
+    blockedEl.innerHTML = '<div style="background:#fff;border-radius:10px;box-shadow:0 6px 30px rgba(0,0,0,.18);width:min(560px,88vw);overflow:hidden"><div style="background:#d93025;color:#fff;padding:14px;font-size:15px;font-weight:700;letter-spacing:.06em">SCHOOL WEB FILTER</div><div style="padding:30px 28px 26px"><div style="font-size:64px;line-height:1">🛡️</div><div style="font-size:30px;font-weight:800;margin-top:10px">Website blocked</div><div style="font-size:16px;margin-top:12px;opacity:.8">Access to this page is not allowed on the school network.</div><div style="margin-top:18px;padding:10px;background:#f4f6f9;border-radius:6px;font-size:14px;text-align:left"><b>Category:</b> Games &amp; Shooting<br><b>Reason:</b> you got hit by the weapon 😈</div><div style="font-size:12px;margin-top:16px;opacity:.5">(just a joke, you can still move)</div></div></div>';
     document.body.appendChild(blockedEl);
   }
   blockedEl.style.display = 'flex'; clearTimeout(blockedTimer); blockedTimer = setTimeout(() => { blockedEl.style.display = 'none'; }, 1000);
@@ -1493,7 +1499,7 @@ document.addEventListener('keydown', (e) => {
   if (!started) return;
   if (!me.alive) { if (!$('xhModal').classList.contains('hidden')) return; if ((e.code === 'Enter' || e.code === 'Space') && !e.repeat) { e.preventDefault(); deployNow(); } return; }
   if (!locked) return;
-  if (bossOn) { const mv = { KeyQ: 'meteor', KeyE: 'beam', KeyR: 'leap', KeyC: 'chain', KeyF: 'shield' }[e.code]; if (mv) { if (!e.repeat) doBoss(mv); return; } if (e.code === 'KeyV' || e.code === 'KeyX' || e.code === 'KeyG' || e.code === 'KeyT' || e.code === 'KeyY' || e.code === 'KeyU' || e.code === 'KeyH') return; }
+  if (bossOn) { const mv = { KeyQ: 'meteor', KeyE: 'beam', KeyR: 'leap', KeyC: 'chain', KeyF: 'shield', KeyX: 'smite', KeyG: 'vortex', KeyZ: 'nova' }[e.code]; if (mv) { if (!e.repeat) doBoss(mv); return; } if (e.code === 'KeyV' || e.code === 'KeyX' || e.code === 'KeyG' || e.code === 'KeyT' || e.code === 'KeyY' || e.code === 'KeyU' || e.code === 'KeyH') return; }
   if (e.code === 'Digit1') switchTo('p');
   else if (e.code === 'Digit2') switchTo('s');
   else if (e.code === 'KeyR') startReload();
@@ -1615,7 +1621,7 @@ function updateMe(dt) {
   const wantCrouch = !bossOn && !!(keys.KeyV && !secretOn && !digOn || keys.KeyZ) && locked && !gliding && !planeOn && !ug && !(mageOn && flying); // V crouches (when the spear isn't on V); Z always does
   // stand up only if there's room above (so you can crouch under low gaps and stay low until clear)
   crouching = wantCrouch || (crouching && embedded(me.x, me.y, me.z, MAP.boxes, 0.05, P.H * mySize, P.HALF * Math.min(1, mySize)));
-  me.hw = P.HALF * Math.min(1, mySize); me.h = crouching ? CROUCH_H * mySize : (mySize !== 1 ? P.H * mySize : 0); crouchK += ((crouching ? 1 : 0) - crouchK) * Math.min(1, dt * 12);
+  me.hw = bossOn ? BOSS.HW : P.HALF * Math.min(1, mySize); me.h = crouching ? CROUCH_H * mySize : (mySize !== 1 ? P.H * mySize : 0); crouchK += ((crouching ? 1 : 0) - crouchK) * Math.min(1, dt * 12);
   sprinting = !!keys.ShiftLeft && fw > 0 && adsT < 0.3 && locked && !crouching;
   const adren = me.fl & 2 ? ITEMS.adrenaline.speed : 1;
   const speed = (sprinting ? MOVE.SPRINT : MOVE.WALK) * w.speed * (tier ? tier.speed : 1) * adren * (1 - adsT * 0.3) * (crouching ? 0.45 : 1) * (mageOn && flying ? 1.5 : 1) * (bossOn ? (bossBeams.has(myId) ? 0.35 : 0.88) : 1);

@@ -677,7 +677,7 @@ function bossHurt(v, a, dmg) {
   const t = Date.now();
   v.lastDmg = t; v.protUntil = 0;
   dmg = Math.min(dmg, S.BOSS.CAP);                     // no single hit (golden gun, explosions...) can melt it
-  if (t < (v.bshieldUntil || 0)) dmg *= 0.1;           // storm shield
+  if (t < (v.bshieldUntil || 0)) dmg *= 0.03;          // storm shield
   v.bhp = Math.max(0, v.bhp - dmg);
   const dead = v.bhp <= 0;
   if (!a.bot) send(a, { t: 'hit', v: v.id, d: Math.round(dmg), hs: 0, k: dead ? 1 : 0 });
@@ -693,8 +693,8 @@ function bossHurt(v, a, dmg) {
 function bossStomp(me) {
   broadcast({ t: 'bfx', k: 'stomp', id: me.id, x: r2(me.x), y: r2(me.y), z: r2(me.z) });
   for (const q of bossFoes(me)) {
-    const d = Math.hypot(q.x - me.x, q.z - me.z); if (d > 17 || q.y > me.y + 4) continue;
-    damage(q, me, 95 * (1 - (d / 17) * 0.5), false, 'golem'); bossPush(q, me, 16 * (1 - d / 22), 9);
+    const d = Math.hypot(q.x - me.x, q.z - me.z); if (d > 20 || q.y > me.y + 4) continue;
+    damage(q, me, 130 * (1 - (d / 20) * 0.4), false, 'golem'); bossPush(q, me, 18 * (1 - d / 26), 10);
   }
 }
 function bossAct(me, m) {
@@ -710,7 +710,7 @@ function bossAct(me, m) {
     if (!bossUp(me)) return;
     const [fx, fz] = fwd(), cx = me.x + fx * 5, cz = me.z + fz * 5, hit = new Set();
     broadcast({ t: 'bfx', k: 'slamhit', id: me.id, x: r2(cx), y: r2(me.y), z: r2(cz) });
-    for (const q of bossFoes(me)) if (Math.hypot(q.x - cx, q.z - cz) < 4.5 && q.y < me.y + 3) { damage(q, me, 75, false, 'golem'); bossPush(q, me, 8, 7); hit.add(q); }
+    for (const q of bossFoes(me)) if (Math.hypot(q.x - cx, q.z - cz) < 5.5 && q.y < me.y + 3) { damage(q, me, 105, false, 'golem'); bossPush(q, me, 8, 7); hit.add(q); }
     bossWaves.push({ x: cx, z: cz, y: me.y, t0: Date.now(), owner: me, hit }); // a ground shockwave rolls out, jump over it
   });
   else if (a === 'sweep') later(350, () => {
@@ -719,13 +719,13 @@ function bossAct(me, m) {
     broadcast({ t: 'bfx', k: 'sweephit', id: me.id, x: r2(me.x), y: r2(me.y), z: r2(me.z), yaw: r2(me.yaw) });
     for (const q of bossFoes(me)) {
       const dx = q.x - me.x, dz = q.z - me.z, d = Math.hypot(dx, dz) || 0.01;
-      if (d > 14 || Math.abs(q.y - me.y) > 6 || (dx * fx + dz * fz) / d < 0.34) continue;
-      damage(q, me, 85, false, 'golem'); bossPush(q, me, 17, 6);
+      if (d > 16 || Math.abs(q.y - me.y) > 6 || (dx * fx + dz * fz) / d < 0.2) continue;
+      damage(q, me, 115, false, 'golem'); bossPush(q, me, 20, 7);
     }
   });
   else if (a === 'meteor') {
     const foes = bossFoes(me).filter((q) => Math.hypot(q.x - me.x, q.z - me.z) < 60);
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 14; i++) {
       let x, z;
       if (foes.length && i % 2 === 0) { const q = foes[(Math.random() * foes.length) | 0]; x = q.x + (Math.random() - 0.5) * 8; z = q.z + (Math.random() - 0.5) * 8; }
       else { const ang = Math.random() * Math.PI * 2, r = 8 + Math.random() * 26; x = me.x + Math.cos(ang) * r; z = me.z + Math.sin(ang) * r; }
@@ -734,20 +734,20 @@ function bossAct(me, m) {
       broadcast({ t: 'bfx', k: 'mt', id: me.id, x: r2(x), y: r2(gy), z: r2(z), d: delay / 1000 });
       later(delay, () => {
         broadcast({ t: 'bfx', k: 'mthit', x: r2(x), y: r2(gy), z: r2(z) });
-        for (const q of bossFoes(me)) { const d = Math.hypot(q.x - x, q.z - z); if (d < 6.5 && Math.abs(q.y - gy) < 5) { damage(q, me, 75 * (1 - (d / 6.5) * 0.5), false, 'golem'); bossPush(q, { x, z }, 11, 6); } }
+        for (const q of bossFoes(me)) { const d = Math.hypot(q.x - x, q.z - z); if (d < 7.5 && Math.abs(q.y - gy) < 5) { damage(q, me, 100 * (1 - (d / 7.5) * 0.4), false, 'golem'); bossPush(q, { x, z }, 11, 6); } }
       });
     }
   }
   else if (a === 'beam') later(800, () => {
     if (!bossUp(me)) return;
-    me.beamUntil = Date.now() + 1500; broadcast({ t: 'bfx', k: 'beamon', id: me.id });
+    me.beamUntil = Date.now() + 2000; broadcast({ t: 'bfx', k: 'beamon', id: me.id });
     const step = () => {
       if (!bossUp(me) || Date.now() > me.beamUntil) { broadcast({ t: 'bfx', k: 'beamoff', id: me.id }); return; }
       const cp = Math.cos(me.pitch), dx = -Math.sin(me.yaw) * cp, dy = Math.sin(me.pitch), dz = -Math.cos(me.yaw) * cp;
       const ox = me.x, oy = me.y + 3.4, oz = me.z, wl = S.rayWorld(boxes, ox, oy, oz, dx, dy, dz, 70), len = wl < 0 ? 70 : wl;
       for (const q of bossFoes(me)) {
         const cx = q.x - ox, cy = q.y + 0.9 - oy, cz = q.z - oz, tt = Math.max(0, Math.min(len, cx * dx + cy * dy + cz * dz));
-        if (Math.hypot(cx - dx * tt, cz - dz * tt) < 1.9 && Math.abs(cy - dy * tt) < 4.4) damage(q, me, 11, false, 'golem'); // a tall wall of lightning, so players on the ground can't duck under it
+        if (Math.hypot(cx - dx * tt, cz - dz * tt) < 2.3 && Math.abs(cy - dy * tt) < 4.4) damage(q, me, 16, false, 'golem'); // a tall wall of lightning, so players on the ground can't duck under it
       }
       later(100, step);
     };
@@ -757,8 +757,8 @@ function bossAct(me, m) {
   else if (a === 'chain') later(250, () => {
     if (!bossUp(me)) return;
     let cur = [me.x, me.y + 3.4, me.z]; const pts = [cur], hit = new Set();
-    for (let i = 0; i < 6; i++) {
-      let best = null, bd = i === 0 ? 45 : 16;
+    for (let i = 0; i < 8; i++) {
+      let best = null, bd = i === 0 ? 55 : 20;
       for (const q of bossFoes(me)) {
         if (hit.has(q)) continue;
         const cx = q.x - cur[0], cy = q.y + 1 - cur[1], cz = q.z - cur[2], d = Math.hypot(cx, cy, cz); if (d >= bd) continue;
@@ -766,22 +766,56 @@ function bossAct(me, m) {
         best = q; bd = d;
       }
       if (!best) break;
-      hit.add(best); damage(best, me, 55, false, 'golem'); cur = [best.x, best.y + 1, best.z]; pts.push(cur);
+      hit.add(best); damage(best, me, 80, false, 'golem'); bossPush(best, { x: cur[0], z: cur[2] }, 7, 5); cur = [best.x, best.y + 1, best.z]; pts.push(cur);
     }
     if (pts.length > 1) broadcast({ t: 'bfx', k: 'chainhit', id: me.id, pts: pts.map((p) => [r2(p[0]), r2(p[1]), r2(p[2])]) });
     else me.bcd.chain = Date.now() + 400; // nothing in reach: no real cooldown
   });
-  else if (a === 'shield') me.bshieldUntil = t + B.SHIELD_MS;
+  else if (a === 'shield') {
+    me.bshieldUntil = t + B.SHIELD_MS;
+    broadcast({ t: 'bfx', k: 'shieldburst', id: me.id, x: r2(me.x), y: r2(me.y), z: r2(me.z) });
+    for (const q of bossFoes(me)) { const d = Math.hypot(q.x - me.x, q.z - me.z); if (d < 9) { damage(q, me, 40, false, 'golem'); bossPush(q, me, 15, 6); } } // the shield flares and shoves everyone off
+  }
+  else if (a === 'smite') { // lightning columns strike every enemy in range, with a short warning
+    const foes = bossFoes(me).filter((q) => Math.hypot(q.x - me.x, q.z - me.z) < 70);
+    for (const q of foes) {
+      const x = q.x, z = q.z, gy = q.y;
+      broadcast({ t: 'bfx', k: 'smite', x: r2(x), y: r2(gy), z: r2(z), d: 0.9 });
+      later(900, () => {
+        broadcast({ t: 'bfx', k: 'smitehit', x: r2(x), y: r2(gy), z: r2(z) });
+        for (const w of bossFoes(me)) { const d = Math.hypot(w.x - x, w.z - z); if (d < 4 && Math.abs(w.y - gy) < 6) { damage(w, me, 120 * (1 - d / 8), false, 'golem'); bossPush(w, { x, z }, 8, 9); } }
+      });
+    }
+    if (!foes.length) me.bcd.smite = Date.now() + 500;
+  }
+  else if (a === 'vortex') { // sucks everyone in, then blasts them away
+    broadcast({ t: 'bfx', k: 'vortexon', id: me.id, x: r2(me.x), y: r2(me.y), z: r2(me.z) });
+    for (let i = 1; i <= 6; i++) later(i * 300, () => { if (!bossUp(me)) return; for (const q of bossFoes(me)) { const d = Math.hypot(q.x - me.x, q.z - me.z); if (d < 30 && d > 3 && !q.bot) { const cx = me.x - q.x, cz = me.z - q.z; send(q, { t: 'kb', vx: (cx / d) * 14, vy: 1, vz: (cz / d) * 14 }); } } });
+    later(2000, () => {
+      if (!bossUp(me)) return;
+      broadcast({ t: 'bfx', k: 'vortexblast', id: me.id, x: r2(me.x), y: r2(me.y), z: r2(me.z) });
+      for (const q of bossFoes(me)) { const d = Math.hypot(q.x - me.x, q.z - me.z); if (d < 13 && Math.abs(q.y - me.y) < 6) { damage(q, me, 140 * (1 - d / 26), false, 'golem'); bossPush(q, me, 24, 11); } }
+    });
+  }
+  else if (a === 'nova') later(700, () => { // a huge ring of lightning bolts in every direction
+    if (!bossUp(me)) return;
+    broadcast({ t: 'bfx', k: 'novahit', id: me.id, x: r2(me.x), y: r2(me.y), z: r2(me.z) });
+    for (const q of bossFoes(me)) {
+      const d = Math.hypot(q.x - me.x, q.z - me.z); if (d > 34) continue;
+      const w = S.rayWorld(boxes, me.x, me.y + 3, me.z, (q.x - me.x) / d, (q.y + 1 - me.y - 3) / d, (q.z - me.z) / d, d); if (w >= 0 && w < d - 1) continue;
+      damage(q, me, 110 * (1 - (d / 34) * 0.5), false, 'golem'); bossPush(q, me, 14, 8);
+    }
+  });
 }
 function tickBoss(t) {
   for (let i = bossTasks.length - 1; i >= 0; i--) if (t >= bossTasks[i].at) { const f = bossTasks[i].fn; bossTasks.splice(i, 1); try { f(); } catch (e) { console.error("boss task", e); } }
   for (let i = bossWaves.length - 1; i >= 0; i--) {
     const w = bossWaves[i], r = 24 * (t - w.t0) / 1000;
-    if (r > 18 || !w.owner.boss) { bossWaves.splice(i, 1); continue; }
+    if (r > 22 || !w.owner.boss) { bossWaves.splice(i, 1); continue; }
     for (const q of bossFoes(w.owner)) {
       if (w.hit.has(q) || q.y > w.y + 1.1) continue; // jump over it
       const d = Math.hypot(q.x - w.x, q.z - w.z); if (Math.abs(d - r) > 1.8) continue;
-      w.hit.add(q); damage(q, w.owner, 55, false, 'golem'); bossPush(q, { x: w.x, z: w.z }, 11, 6);
+      w.hit.add(q); damage(q, w.owner, 75, false, 'golem'); bossPush(q, { x: w.x, z: w.z }, 13, 7);
     }
   }
 }
@@ -868,7 +902,7 @@ function tick() {
     if (p.pfly) fl |= 64;
     if (p.ug) fl |= 128;
     if (p.mage) fl |= 512;
-    if (t > (p.revealUntil || 0) && S.inBush(MAP, p.x, p.y, p.z)) fl |= 2048; // hidden in a bush
+    if (!p.boss && t > (p.revealUntil || 0) && S.inBush(MAP, p.x, p.y, p.z)) fl |= 2048; // hidden in a bush
     if (t < (p.infUntil || 0)) fl |= 1024;
     if (p.mage && p.fly) fl |= 256;
     if (p.crouch) fl |= 32;
