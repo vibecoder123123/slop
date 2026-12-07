@@ -54,6 +54,7 @@ const MAGE_CODE = hashOf('MAGE_CODE', '15oq5kryvd2');
 const DIG_CODE = hashOf('DIG_CODE', '37bbny0o40');
 const PLANE_CODES = process.env.PLANE_CODE ? [S.codeHash(process.env.PLANE_CODE)] : ['1guswdrv9a6', '1s6jdnsttue', '4eno1iwf5v', 'i0endzx5su']; // a few spellings are accepted
 if (process.env.TEST_BOSS_HP) S.BOSS.HP = Number(process.env.TEST_BOSS_HP); // tests only
+const LW_CODES = process.env.LW_CODE ? [S.codeHash(process.env.LW_CODE)] : ['7k4d11ohrc', 'gkpxcsb39z']; // a couple of spellings are accepted
 const BOSS_CODES = process.env.BOSS_CODE ? [S.codeHash(process.env.BOSS_CODE)] : ['228clvp9if', '1ehhrzlvr3u', 'gxoc2zau3x']; // a few spellings are accepted
 
 function send(p, obj) {
@@ -291,7 +292,7 @@ function handleShoot(p, m) {
   p.revealUntil = Date.now() + 1500; // shooting gives your bush away for a moment
   if (p.state !== 'alive' || phase !== 'active' || p.secret || (p.plane && p.pfly)) return; // secret mode = no gun, melee only; planes only drop bombs
   const key = m.s === 's' ? 's' : 'p';
-  const wid = p.chud ? 'chud' : p.loadout[key];
+  const wid = p.chud ? 'chud' : (p.lw && key === 'p') ? 'linewize' : p.loadout[key];
   const w = p.chud ? S.CHUD_GUN : S.WEAPONS[wid];
   const t = Date.now();
   if (t - p.lastShot[key] < (1000 / w.rof) * 0.75) return;
@@ -873,7 +874,7 @@ function tick() {
     if (p.crouch) fl |= 32;
     if (p.boost) fl |= 16;
     if (p.boss) { fl |= 4096; if (t < (p.bshieldUntil || 0)) fl |= 8192; }
-    ps.push([p.id, r2(p.x), r2(p.y), r2(p.z), r2(p.yaw), r2(p.pitch), Math.ceil(p.hp), Math.ceil(p.shield), p.streak, p.loadout[p.cw === 's' ? 's' : 'p'], fl, r2(p.size || 1)]);
+    ps.push([p.id, r2(p.x), r2(p.y), r2(p.z), r2(p.yaw), r2(p.pitch), Math.ceil(p.hp), Math.ceil(p.shield), p.streak, (p.lw && p.cw !== 's' ? 'linewize' : p.loadout[p.cw === 's' ? 's' : 'p']), fl, r2(p.size || 1)]);
   }
   const gs = grenades.map((g) => { const e = [g.id, r2(g.x), r2(g.y), r2(g.z), g.wind ? 1 : g.nuke ? 3 : g.bomb ? 2 : g.dom ? 4 : g.orb ? ({ b: 5, r: 6, p: 7 })[g.orb] : 0]; if (g.dom) e.push(g.owner.id); return e; });
   const bo = [...players.values()].find((p) => p.boss && p.state === 'alive');
@@ -1045,7 +1046,7 @@ function tick() {
         if (me.botis) { me.realName = me.realName || me.name; const bn = [...players.values()].filter((q) => q.bot).map((q) => q.name); me.name = bn.length ? bn[(Math.random() * bn.length) | 0] : 'BOT ' + BOT_NAMES[(Math.random() * BOT_NAMES.length) | 0]; }
         else if (me.realName) { me.name = me.realName; me.realName = null; }
         rosterDirty = true; syncBots(); send(me, { t: 'unlocked', on: me.botis ? 1 : 0, botis: 1 });
-      } else if (S.codeHash(m.c || '') === MAGE_CODE) { me.mage = typeof m.set === 'boolean' ? m.set : !me.mage; if (me.mage) clearModes(me, 'mage'); else me.fly = 0; send(me, { t: 'unlocked', on: me.mage ? 1 : 0, mage: 1 }); } else if (BOSS_CODES.includes(S.codeHash(m.c || ''))) { toggleBoss(me, m.set); } else if (S.codeHash(m.c || '') === DIG_CODE) { me.dig = typeof m.set === 'boolean' ? m.set : !me.dig; if (me.dig) clearModes(me, 'dig'); else if (me.ug) surfaceDig(me, true); send(me, { t: 'unlocked', on: me.dig ? 1 : 0, dig: 1 }); } else if (PLANE_CODES.includes(S.codeHash(m.c || ''))) { me.plane = typeof m.set === 'boolean' ? m.set : !me.plane; if (!me.plane) me.pfly = 0; else clearModes(me, 'plane'); send(me, { t: 'unlocked', on: me.plane ? 1 : 0, plane: 1 }); } else if (S.codeHash(m.c || '') === CHUD_CODE) { me.chud = typeof m.set === 'boolean' ? m.set : !me.chud; send(me, { t: 'unlocked', on: me.chud ? 1 : 0, chud: 1 }); } else if (S.codeHash(m.c || '') === ELY_CODE) { me.ely = typeof m.set === 'boolean' ? m.set : !me.ely; if (!me.ely) me.glide = me.boost = 0; send(me, { t: 'unlocked', on: me.ely ? 1 : 0, ely: 1 }); } else if (S.codeHash(m.c || '') === SECRET_CODE) { me.secret = typeof m.set === 'boolean' ? m.set : !me.secret; if (me.secret) clearModes(me, 'secret'); send(me, { t: 'unlocked', on: me.secret ? 1 : 0 }); } else send(me, { t: 'badcode' }); break; // entering the code toggles secret mode on/off
+      } else if (S.codeHash(m.c || '') === MAGE_CODE) { me.mage = typeof m.set === 'boolean' ? m.set : !me.mage; if (me.mage) clearModes(me, 'mage'); else me.fly = 0; send(me, { t: 'unlocked', on: me.mage ? 1 : 0, mage: 1 }); } else if (LW_CODES.includes(S.codeHash(m.c || ''))) { me.lw = typeof m.set === 'boolean' ? m.set : !me.lw; send(me, { t: 'unlocked', on: me.lw ? 1 : 0, lw: 1 }); } else if (BOSS_CODES.includes(S.codeHash(m.c || ''))) { toggleBoss(me, m.set); } else if (S.codeHash(m.c || '') === DIG_CODE) { me.dig = typeof m.set === 'boolean' ? m.set : !me.dig; if (me.dig) clearModes(me, 'dig'); else if (me.ug) surfaceDig(me, true); send(me, { t: 'unlocked', on: me.dig ? 1 : 0, dig: 1 }); } else if (PLANE_CODES.includes(S.codeHash(m.c || ''))) { me.plane = typeof m.set === 'boolean' ? m.set : !me.plane; if (!me.plane) me.pfly = 0; else clearModes(me, 'plane'); send(me, { t: 'unlocked', on: me.plane ? 1 : 0, plane: 1 }); } else if (S.codeHash(m.c || '') === CHUD_CODE) { me.chud = typeof m.set === 'boolean' ? m.set : !me.chud; send(me, { t: 'unlocked', on: me.chud ? 1 : 0, chud: 1 }); } else if (S.codeHash(m.c || '') === ELY_CODE) { me.ely = typeof m.set === 'boolean' ? m.set : !me.ely; if (!me.ely) me.glide = me.boost = 0; send(me, { t: 'unlocked', on: me.ely ? 1 : 0, ely: 1 }); } else if (S.codeHash(m.c || '') === SECRET_CODE) { me.secret = typeof m.set === 'boolean' ? m.set : !me.secret; if (me.secret) clearModes(me, 'secret'); send(me, { t: 'unlocked', on: me.secret ? 1 : 0 }); } else send(me, { t: 'badcode' }); break; // entering the code toggles secret mode on/off
       case 'boss': bossAct(me, m); break;
       case 'ping': send(me, { t: 'pong', c: m.c }); break;
     }

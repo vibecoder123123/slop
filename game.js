@@ -137,7 +137,9 @@ let hostId = 0, roomKey = '', gameMode = 'ffa', needN = 1, haveN = 1, myTeam = -
 const roster = new Map(); // id -> {name,kills,deaths,streak,alive}
 let rosterVersion = 0;
 let respawnAt = 0;
-let activeLoadout = sanitizeLoadout(save.loadout);
+let lwOn = false;
+const curLoadout = () => { const l = sanitizeLoadout(save.loadout); if (lwOn) l.p = 'linewize'; return l; }; // the Linewize replaces your primary while its code is on
+let activeLoadout = curLoadout();
 let lastResult = null, deathText = '';
 
 const me = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, onGround: true, yaw: 0, pitch: 0, alive: false, hp: 100, shield: 0, streak: 0, fl: 0 };
@@ -364,6 +366,7 @@ function connect() {
     if (save.digCode && save.digOn) send({ t: 'code', c: save.digCode, set: true });
     if (save.mageCode && save.mageOn) send({ t: 'code', c: save.mageCode, set: true });
     if (save.bossCode && save.bossOn) send({ t: 'code', c: save.bossCode, set: true });
+    if (save.lwCode && save.lwOn) send({ t: 'code', c: save.lwCode, set: true });
     if (save.botCode && save.botOn) send({ t: 'code', c: save.botCode, set: true });
   };
   ws.onmessage = (ev) => { let m; try { m = JSON.parse(ev.data); } catch { return; } onMsg(m); };
@@ -453,6 +456,15 @@ function onMsg(m) {
           notice(m.on ? '🤖 Disguise ON: bots leave you alone' : '🤖 Disguise OFF', m.on ? '#7CFC9A' : '#ffd23f');
           $('codeMsg').textContent = m.on ? '✅ DISGUISE ON (enter code again to switch off)' : '🤖 Disguise OFF (enter code again to switch on)';
         } break;
+      }
+      if (m.lw) {
+        lwOn = !!m.on; save.lwOn = lwOn; activeLoadout = curLoadout(); ammo.p = WEAPONS[activeLoadout.p].mag; reloading = false; if (slot === 'p') setViewGun(activeLoadout.p);
+        if (pendingCode) {
+          if (m.on) save.lwCode = pendingCode; persist(); pendingCode = '';
+          notice(m.on ? '🚫 The Linewize equipped' : '🚫 The Linewize off', m.on ? '#1fb8ff' : '#ffd23f');
+          $('codeMsg').textContent = m.on ? '✅ THE LINEWIZE ON (enter code again to switch off)' : '🚫 The Linewize off (enter code again to switch on)';
+        } else persist();
+        break;
       }
       if (m.boss) {
         if (m.busy) { notice('⚡ Someone is already the Storm Golem', '#ffd23f'); if (pendingCode) { pendingCode = ''; $('codeMsg').textContent = '⚡ Another player is already the boss'; } break; }
@@ -980,7 +992,7 @@ function showBlocked() {
 // private list of which modes are on, shown only on your own screen (press ` to show or hide). It names the modes, never the codes.
 let modeListEl = null, modeListTimer = 0;
 function modeListText() {
-  const on = [[secretOn, 'Secret melee'], [planeOn, 'Plane'], [digOn, 'Dig sword'], [mageOn, 'Mage'], [bossOn, 'Storm Golem'], [!!save.botOn, 'Bot disguise'], [elyOn, 'Elytra'], [chudOn, 'Giant sign gun']].filter((x) => x[0]).map((x) => '● ' + x[1]);
+  const on = [[secretOn, 'Secret melee'], [planeOn, 'Plane'], [digOn, 'Dig sword'], [mageOn, 'Mage'], [bossOn, 'Storm Golem'], [!!save.botOn, 'Bot disguise'], [elyOn, 'Elytra'], [lwOn, 'The Linewize'], [chudOn, 'Giant sign gun']].filter((x) => x[0]).map((x) => '● ' + x[1]);
   return on.length ? on.join('<br>') : 'No modes on';
 }
 function toggleModeList() {
@@ -1409,7 +1421,7 @@ $('catalog').addEventListener('click', (e) => {
     buyArmed = null; clearTimeout(buyTimer);
     save.coins -= def.cost; save.owned[id] = 1; sfx.buy();
   } else sfx.click();
-  equip(id); persist(); activeLoadout = sanitizeLoadout(save.loadout); renderAll();
+  equip(id); persist(); activeLoadout = curLoadout(); renderAll();
 });
 $('catalog').addEventListener('mouseover', (e) => { const b = e.target.closest('.card'); const id = b ? b.dataset.id : null; if (id !== hoverId) { hoverId = id; renderInfo(); } });
 $('catalog').addEventListener('mouseleave', () => { hoverId = null; renderInfo(); });
@@ -1419,7 +1431,7 @@ function deployNow() {
   const t = estNow();
   if (phase !== 'active' || t < respawnAt) return;
   initAudio();
-  activeLoadout = sanitizeLoadout(save.loadout);
+  activeLoadout = curLoadout();
   try { const r = canvas.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch {}
   send({ t: 'deploy', loadout: activeLoadout });
 }
