@@ -8,6 +8,8 @@ export const MOVE = { WALK: 6.4, SPRINT: 8.8, JUMP: 8.4, GRAV: 27, STEP: 0.56 };
 export const ROUND_SECONDS = 300;
 export const BREAK_SECONDS = 15;
 export const MAX_HP = 100;
+// raid boss (the Storm Golem): one player turns into it with a secret code. Its health is kept apart from the normal 100 hp.
+export const BOSS = { SIZE: 3, HP: 6000, CAP: 120, HW: 0.9, WS: 2.4, SHIELD_MS: 4500, CD: { slam: 1.4, sweep: 1.1, meteor: 9, beam: 7, leap: 6, chain: 5, shield: 14 } };
 export const RESPAWN_MS = 2500;
 export const SPAWN_PROTECT_MS = 2500;
 export const MAX_PLAYERS = 24;
@@ -613,9 +615,9 @@ export function rayWorld(boxes, ox, oy, oz, dx, dy, dz, maxT) {
   return hit ? best : -1;
 }
 // ray vs a player standing with feet at (px,py,pz). returns {t, head} or null
-export function hitPlayer(ox, oy, oz, dx, dy, dz, px, py, pz, hs = 1) { // hs < 1 = crouching (shorter body)
-  const th = rayAABB(ox, oy, oz, dx, dy, dz, px - 0.25, py + 1.35 * hs, pz - 0.25, px + 0.25, py + 1.8 * hs, pz + 0.25);
-  const tb = rayAABB(ox, oy, oz, dx, dy, dz, px - 0.4, py, pz - 0.4, px + 0.4, py + 1.35 * hs, pz + 0.4);
+export function hitPlayer(ox, oy, oz, dx, dy, dz, px, py, pz, hs = 1, ws = 1) { // hs < 1 = crouching (shorter body), ws = body width scale (the boss is wide)
+  const th = rayAABB(ox, oy, oz, dx, dy, dz, px - 0.25 * ws, py + 1.35 * hs, pz - 0.25 * ws, px + 0.25 * ws, py + 1.8 * hs, pz + 0.25 * ws);
+  const tb = rayAABB(ox, oy, oz, dx, dy, dz, px - 0.4 * ws, py, pz - 0.4 * ws, px + 0.4 * ws, py + 1.35 * hs, pz + 0.4 * ws);
   if (th < 0 && tb < 0) return null;
   if (th >= 0 && (tb < 0 || th <= tb)) return { t: th, head: true };
   return { t: tb, head: false };

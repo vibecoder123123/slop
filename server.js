@@ -53,6 +53,8 @@ const BOT_CODE = hashOf('BOT_CODE', '2cfzacpbxc4');
 const MAGE_CODE = hashOf('MAGE_CODE', '15oq5kryvd2');
 const DIG_CODE = hashOf('DIG_CODE', '37bbny0o40');
 const PLANE_CODES = process.env.PLANE_CODE ? [S.codeHash(process.env.PLANE_CODE)] : ['1guswdrv9a6', '1s6jdnsttue', '4eno1iwf5v', 'i0endzx5su']; // a few spellings are accepted
+if (process.env.TEST_BOSS_HP) S.BOSS.HP = Number(process.env.TEST_BOSS_HP); // tests only
+const BOSS_CODES = process.env.BOSS_CODE ? [S.codeHash(process.env.BOSS_CODE)] : ['228clvp9if', '1ehhrzlvr3u', 'gxoc2zau3x']; // a few spellings are accepted
 
 function send(p, obj) {
   if (p.ws && p.ws.readyState === 1) p.ws.send(JSON.stringify(obj));
@@ -191,6 +193,7 @@ function deploy(p, loadout) {
   p.yaw = Math.atan2(p.x, p.z); p.pitch = 0;
   p.state = 'alive'; p.hp = S.MAX_HP; p.shield = 0; p.shieldExp = 0; p.deployed = true;
   p.peakY = 0; p.fall = 0; p.cw = 'p'; p.itemCd = [0, 0]; p.adrenUntil = 0; p.protUntil = t + S.SPAWN_PROTECT_MS; p.hist = [];
+  if (p.boss) { p.bhp = S.BOSS.HP; p.size = S.BOSS.SIZE; p.bshieldUntil = 0; p.bcd = {}; p.leapUntil = 0; p.beamUntil = 0; }
   p.lastShot = { p: 0, s: 0 }; p.ug = 0; p.pit = 0; p.digCd = 0; p.stunUntil = 0; p.fly = 0;
   send(p, { t: 'spawn', x: r2(p.x), y: r2(p.y), z: r2(p.z), yaw: p.yaw, prot: S.SPAWN_PROTECT_MS });
   rosterDirty = true;
@@ -211,6 +214,7 @@ function damage(v, a, dmg, hs, wid) {
   const vt = cfg.tiers ? S.tierFor(v.streak) : null;
   if (vt && vt.dr) dmg *= 1 - vt.dr;
   if (a === v) dmg *= 0.5;
+  if (v.boss && a !== v) { bossHurt(v, a, dmg); return; } // the boss has its own big health pool
   v.lastDmg = t;
   let rem = dmg;
   if (v.shield > 0) { const ab = Math.min(v.shield, rem); v.shield -= ab; rem -= ab; }
@@ -238,7 +242,7 @@ function kill(v, a, wid, hs) {
     const coins = parts.reduce((s, x) => s + x[1], 0);
     send(a, { t: 'reward', c: coins, p: parts });
     const tier = S.tierFor(a.streak);
-    if (tier && tier.at === a.streak) {
+    if (tier && tier.at === a.streak && !a.boss) {
       a.hp = Math.min(S.MAX_HP, a.hp + 25);
       if (tier.over) { a.shield = Math.max(a.shield, tier.over); a.shieldExp = 0; }
       send(a, { t: 'tier', name: tier.name, at: tier.at });
@@ -248,7 +252,7 @@ function kill(v, a, wid, hs) {
     a.streak++;
     a.bestStreak = Math.max(a.bestStreak, a.streak);
     const tier = S.tierFor(a.streak);
-    if (tier && tier.at === a.streak) {
+    if (tier && tier.at === a.streak && !a.boss) {
       a.hp = Math.min(S.MAX_HP, a.hp + 25);
       if (tier.over) { a.shield = Math.max(a.shield, tier.over); a.shieldExp = 0; }
       send(a, { t: 'tier', name: tier.name, at: tier.at });
@@ -281,6 +285,7 @@ function rewind(q, ts) {
 }
 
 function handleShoot(p, m) {
+  if (p.boss) return; // the golem fights with its moves, not a gun
   if (Date.now() < (p.stunUntil || 0)) return;
   p.revealUntil = Date.now() + 1500; // shooting gives your bush away for a moment
   if (p.state !== 'alive' || phase !== 'active' || p.secret || (p.plane && p.pfly)) return; // secret mode = no gun, melee only; planes only drop bombs
@@ -318,7 +323,7 @@ function handleShoot(p, m) {
         const cx = pos[0] - o[0], cy = pos[1] + 0.9 - o[1], cz = pos[2] - o[2];
         const tt = cx * dx + cy * dy + cz * dz;
         h = tt > 0 && Math.hypot(cx - dx * tt, cy - dy * tt, cz - dz * tt) <= S.CHUD_RADIUS ? { t: tt, head: false } : null;
-      } else h = S.hitPlayer(o[0], o[1], o[2], dx, dy, dz, pos[0], pos[1], pos[2], (q.crouch ? 0.64 : 1) * (q.size || 1));
+      } else h = S.hitPlayer(o[0], o[1], o[2], dx, dy, dz, pos[0], pos[1], pos[2], (q.crouch ? 0.64 : 1) * (q.size || 1), q.boss ? S.BOSS.WS : 1);
       if (h && h.t < bt) { bt = h.t; best = { q, head: h.head }; }
     }
     if (best) {
@@ -335,6 +340,7 @@ function handleShoot(p, m) {
 
 // ------------------------------------------------------------------ items & grenades
 function handleItem(p, m) {
+  if (p.boss) return;
   if (p.state !== 'alive' || phase !== 'active') return;
   const i = m.i === 1 ? 1 : 0;
   const id = p.loadout[i === 0 ? 'i1' : 'i2'];
@@ -650,11 +656,140 @@ function botsThink(t, dt) {
   }
 }
 
+
+// ------------------------------------------------------------------ raid boss (the Storm Golem)
+const bossTasks = [], bossWaves = [];
+const later = (ms, fn) => bossTasks.push({ at: Date.now() + ms, fn });
+const bossUp = (me) => me.boss && me.state === 'alive' && phase === 'active';
+const bossFoes = (me) => [...players.values()].filter((q) => q !== me && q.state === 'alive' && !q.ug && !q.pit && !ally(me, q));
+function bossPush(q, me, f, up) { if (q.bot) return; const cx = q.x - me.x, cz = q.z - me.z, hl = Math.hypot(cx, cz) || 1; send(q, { t: 'kb', vx: (cx / hl) * f, vy: up, vz: (cz / hl) * f }); }
+function toggleBoss(me, set) {
+  const on = typeof set === 'boolean' ? set : !me.boss;
+  if (on && [...players.values()].some((q) => q !== me && q.boss)) { send(me, { t: 'unlocked', on: 0, boss: 1, busy: 1 }); return; } // only one golem per match
+  if (on) { clearModes(me, 'boss'); me.boss = true; me.size = S.BOSS.SIZE; me.bhp = S.BOSS.HP; me.bshieldUntil = 0; me.bcd = {}; me.leapUntil = 0; me.beamUntil = 0; }
+  else { me.boss = false; me.size = 1; me.leapUntil = 0; me.beamUntil = 0; }
+  send(me, { t: 'unlocked', on: me.boss ? 1 : 0, boss: 1 });
+  if (me.boss) broadcast({ t: 'bossup', n: me.name });
+}
+function bossHurt(v, a, dmg) {
+  const t = Date.now();
+  v.lastDmg = t; v.protUntil = 0;
+  dmg = Math.min(dmg, S.BOSS.CAP);                     // no single hit (golden gun, explosions...) can melt it
+  if (t < (v.bshieldUntil || 0)) dmg *= 0.1;           // storm shield
+  v.bhp = Math.max(0, v.bhp - dmg);
+  const dead = v.bhp <= 0;
+  if (!a.bot) send(a, { t: 'hit', v: v.id, d: Math.round(dmg), hs: 0, k: dead ? 1 : 0 });
+  send(v, { t: 'hurt', a: a.id, x: r2(a.x), z: r2(a.z), d: Math.round(dmg) });
+  if (!dead) return;
+  v.hp = 0;
+  kill(v, a, 'golem', false);
+  if (!a.bot) send(a, { t: 'reward', c: 1000, p: [['Last hit on the Storm Golem', 1000]] }); // whoever lands the final shot gets 1000 coins
+  broadcast({ t: 'bossdown', n: a.name });
+  v.boss = false; v.size = 1; v.leapUntil = 0; v.beamUntil = 0;
+  send(v, { t: 'unlocked', on: 0, boss: 1, auto: 1 });
+}
+function bossStomp(me) {
+  broadcast({ t: 'bfx', k: 'stomp', id: me.id, x: r2(me.x), y: r2(me.y), z: r2(me.z) });
+  for (const q of bossFoes(me)) {
+    const d = Math.hypot(q.x - me.x, q.z - me.z); if (d > 17 || q.y > me.y + 4) continue;
+    damage(q, me, 95 * (1 - (d / 17) * 0.5), false, 'golem'); bossPush(q, me, 16 * (1 - d / 22), 9);
+  }
+}
+function bossAct(me, m) {
+  if (!bossUp(me) || me.pit) return;
+  const t = Date.now(); if (t < (me.stunUntil || 0)) return;
+  const B = S.BOSS, a = String(m.a); me.bcd = me.bcd || {};
+  if (a === 'land') { if (t < (me.leapUntil || 0)) { me.leapUntil = 0; bossStomp(me); } return; }
+  if (!(a in B.CD) || t < (me.bcd[a] || 0)) return;
+  me.bcd[a] = t + B.CD[a] * 1000 - 120; me.protUntil = 0;
+  const fwd = () => [-Math.sin(me.yaw), -Math.cos(me.yaw)];
+  broadcast({ t: 'bfx', k: a, id: me.id });
+  if (a === 'slam') later(450, () => {
+    if (!bossUp(me)) return;
+    const [fx, fz] = fwd(), cx = me.x + fx * 5, cz = me.z + fz * 5, hit = new Set();
+    broadcast({ t: 'bfx', k: 'slamhit', id: me.id, x: r2(cx), y: r2(me.y), z: r2(cz) });
+    for (const q of bossFoes(me)) if (Math.hypot(q.x - cx, q.z - cz) < 4.5 && q.y < me.y + 3) { damage(q, me, 75, false, 'golem'); bossPush(q, me, 8, 7); hit.add(q); }
+    bossWaves.push({ x: cx, z: cz, y: me.y, t0: Date.now(), owner: me, hit }); // a ground shockwave rolls out, jump over it
+  });
+  else if (a === 'sweep') later(350, () => {
+    if (!bossUp(me)) return;
+    const [fx, fz] = fwd();
+    broadcast({ t: 'bfx', k: 'sweephit', id: me.id, x: r2(me.x), y: r2(me.y), z: r2(me.z), yaw: r2(me.yaw) });
+    for (const q of bossFoes(me)) {
+      const dx = q.x - me.x, dz = q.z - me.z, d = Math.hypot(dx, dz) || 0.01;
+      if (d > 14 || Math.abs(q.y - me.y) > 6 || (dx * fx + dz * fz) / d < 0.34) continue;
+      damage(q, me, 85, false, 'golem'); bossPush(q, me, 17, 6);
+    }
+  });
+  else if (a === 'meteor') {
+    const foes = bossFoes(me).filter((q) => Math.hypot(q.x - me.x, q.z - me.z) < 60);
+    for (let i = 0; i < 10; i++) {
+      let x, z;
+      if (foes.length && i % 2 === 0) { const q = foes[(Math.random() * foes.length) | 0]; x = q.x + (Math.random() - 0.5) * 8; z = q.z + (Math.random() - 0.5) * 8; }
+      else { const ang = Math.random() * Math.PI * 2, r = 8 + Math.random() * 26; x = me.x + Math.cos(ang) * r; z = me.z + Math.sin(ang) * r; }
+      x = clamp(x, -S.ARENA + 2, S.ARENA - 2); z = clamp(z, -S.ARENA + 2, S.ARENA - 2);
+      const delay = 700 + i * 220 + 900, gy = me.y;
+      broadcast({ t: 'bfx', k: 'mt', id: me.id, x: r2(x), y: r2(gy), z: r2(z), d: delay / 1000 });
+      later(delay, () => {
+        broadcast({ t: 'bfx', k: 'mthit', x: r2(x), y: r2(gy), z: r2(z) });
+        for (const q of bossFoes(me)) { const d = Math.hypot(q.x - x, q.z - z); if (d < 6.5 && Math.abs(q.y - gy) < 5) { damage(q, me, 75 * (1 - (d / 6.5) * 0.5), false, 'golem'); bossPush(q, { x, z }, 11, 6); } }
+      });
+    }
+  }
+  else if (a === 'beam') later(800, () => {
+    if (!bossUp(me)) return;
+    me.beamUntil = Date.now() + 1500; broadcast({ t: 'bfx', k: 'beamon', id: me.id });
+    const step = () => {
+      if (!bossUp(me) || Date.now() > me.beamUntil) { broadcast({ t: 'bfx', k: 'beamoff', id: me.id }); return; }
+      const cp = Math.cos(me.pitch), dx = -Math.sin(me.yaw) * cp, dy = Math.sin(me.pitch), dz = -Math.cos(me.yaw) * cp;
+      const ox = me.x, oy = me.y + 3.4, oz = me.z, wl = S.rayWorld(boxes, ox, oy, oz, dx, dy, dz, 70), len = wl < 0 ? 70 : wl;
+      for (const q of bossFoes(me)) {
+        const cx = q.x - ox, cy = q.y + 0.9 - oy, cz = q.z - oz, tt = Math.max(0, Math.min(len, cx * dx + cy * dy + cz * dz));
+        if (Math.hypot(cx - dx * tt, cz - dz * tt) < 1.9 && Math.abs(cy - dy * tt) < 4.4) damage(q, me, 11, false, 'golem'); // a tall wall of lightning, so players on the ground can't duck under it
+      }
+      later(100, step);
+    };
+    step();
+  });
+  else if (a === 'leap') { me.leapUntil = t + 3500; later(3500, () => { if (me.leapUntil && bossUp(me)) { me.leapUntil = 0; bossStomp(me); } }); }
+  else if (a === 'chain') later(250, () => {
+    if (!bossUp(me)) return;
+    let cur = [me.x, me.y + 3.4, me.z]; const pts = [cur], hit = new Set();
+    for (let i = 0; i < 6; i++) {
+      let best = null, bd = i === 0 ? 45 : 16;
+      for (const q of bossFoes(me)) {
+        if (hit.has(q)) continue;
+        const cx = q.x - cur[0], cy = q.y + 1 - cur[1], cz = q.z - cur[2], d = Math.hypot(cx, cy, cz); if (d >= bd) continue;
+        const w = S.rayWorld(boxes, cur[0], cur[1], cur[2], cx / d, cy / d, cz / d, d); if (w >= 0 && w < d - 0.5) continue;
+        best = q; bd = d;
+      }
+      if (!best) break;
+      hit.add(best); damage(best, me, 55, false, 'golem'); cur = [best.x, best.y + 1, best.z]; pts.push(cur);
+    }
+    if (pts.length > 1) broadcast({ t: 'bfx', k: 'chainhit', id: me.id, pts: pts.map((p) => [r2(p[0]), r2(p[1]), r2(p[2])]) });
+    else me.bcd.chain = Date.now() + 400; // nothing in reach: no real cooldown
+  });
+  else if (a === 'shield') me.bshieldUntil = t + B.SHIELD_MS;
+}
+function tickBoss(t) {
+  for (let i = bossTasks.length - 1; i >= 0; i--) if (t >= bossTasks[i].at) { const f = bossTasks[i].fn; bossTasks.splice(i, 1); try { f(); } catch (e) { console.error("boss task", e); } }
+  for (let i = bossWaves.length - 1; i >= 0; i--) {
+    const w = bossWaves[i], r = 24 * (t - w.t0) / 1000;
+    if (r > 18 || !w.owner.boss) { bossWaves.splice(i, 1); continue; }
+    for (const q of bossFoes(w.owner)) {
+      if (w.hit.has(q) || q.y > w.y + 1.1) continue; // jump over it
+      const d = Math.hypot(q.x - w.x, q.z - w.z); if (Math.abs(d - r) > 1.8) continue;
+      w.hit.add(q); damage(q, w.owner, 55, false, 'golem'); bossPush(q, { x: w.x, z: w.z }, 11, 6);
+    }
+  }
+}
+
 // ------------------------------------------------------------------ tick
 function clearModes(me, keep) { // the plane, dig sword, mage and melee modes replace each other
   if (keep !== 'secret' && me.secret) { me.secret = false; send(me, { t: 'unlocked', on: 0, auto: 1 }); }
   if (keep !== 'plane' && me.plane) { me.plane = false; me.pfly = 0; send(me, { t: 'unlocked', on: 0, plane: 1, auto: 1 }); }
   if (keep !== 'dig' && me.dig) { if (me.ug) surfaceDig(me, true); me.dig = false; send(me, { t: 'unlocked', on: 0, dig: 1, auto: 1 }); }
+  if (keep !== 'boss' && me.boss) { me.boss = false; me.size = 1; me.leapUntil = 0; me.beamUntil = 0; send(me, { t: 'unlocked', on: 0, boss: 1, auto: 1 }); }
   if (keep !== 'mage' && me.mage) { me.mage = false; me.fly = 0; send(me, { t: 'unlocked', on: 0, mage: 1, auto: 1 }); }
 }
 let pit = null; // one dug-out 1v1 pit per room at a time
@@ -718,6 +853,7 @@ function tick() {
     if (p.hist.length > 40) p.hist.shift();
   }
   if (cfg.bots && phase === 'active') botsThink(t, dt);
+  tickBoss(t);
   stepGrenades(dt);
   const ps = [];
   for (const p of players.values()) {
@@ -735,10 +871,12 @@ function tick() {
     if (p.mage && p.fly) fl |= 256;
     if (p.crouch) fl |= 32;
     if (p.boost) fl |= 16;
+    if (p.boss) { fl |= 4096; if (t < (p.bshieldUntil || 0)) fl |= 8192; }
     ps.push([p.id, r2(p.x), r2(p.y), r2(p.z), r2(p.yaw), r2(p.pitch), Math.ceil(p.hp), Math.ceil(p.shield), p.streak, p.loadout[p.cw === 's' ? 's' : 'p'], fl, r2(p.size || 1)]);
   }
   const gs = grenades.map((g) => { const e = [g.id, r2(g.x), r2(g.y), r2(g.z), g.wind ? 1 : g.nuke ? 3 : g.bomb ? 2 : g.dom ? 4 : g.orb ? ({ b: 5, r: 6, p: 7 })[g.orb] : 0]; if (g.dom) e.push(g.owner.id); return e; });
-  broadcast({ t: 's', st: t, ps, gs });
+  const bo = [...players.values()].find((p) => p.boss && p.state === 'alive');
+  broadcast(bo ? { t: 's', st: t, ps, gs, bb: [bo.id, Math.ceil(bo.bhp), S.BOSS.HP, t < (bo.bshieldUntil || 0) ? 1 : 0] } : { t: 's', st: t, ps, gs });
   if (rosterDirty && t - lastRoster > 400) sendRoster();
   else if (t - lastRoster > 3000) sendRoster();
 }
@@ -763,16 +901,17 @@ function tick() {
         { const x = Number(m.x), y = Number(m.y), z = Number(m.z);
           if (![x, y, z].every(Number.isFinite)) break;
           const stunned = Date.now() < (me.stunUntil || 0);
+          const szv = me.boss ? S.BOSS.SIZE : clamp(Number(m.sz) || 1, 0.05, 5), hwv = me.boss ? S.BOSS.HW : S.P.HALF * Math.min(1, szv);
           const nx = clamp(stunned ? me.x : x, -S.ARENA, S.ARENA), ny = clamp(y, me.pit ? -60 : -9, 40), nz = clamp(stunned ? me.z : z, -S.ARENA, S.ARENA);
           const now = Date.now();
           const el = Math.min(1, Math.max(0.03, (now - (me.lastSt || now)) / 1000));
           const hd = Math.hypot(nx - me.x, nz - me.z);
           let blocked = false;
           if (!stunned) for (const g of grenades) { if (!g.dom || g.owner === me || ally(g.owner, me)) continue; const cy = g.y + 1; if (Math.hypot(nx - g.x, ny + 0.9 - cy, nz - g.z) < g.r + 0.1 && Math.hypot(me.x - g.x, me.y + 0.9 - cy, me.z - g.z) >= g.r - 0.3) blocked = true; } // the domain is a wall: nobody walks in
-          let bad = blocked || hd > (me.ely || me.plane || me.mage ? 70 : S.MOVE.SPRINT * 1.9) * el + 1.2 || Math.abs(ny - me.y) > (me.ely || me.plane || me.mage ? 70 : 40) * el + 1.5 || (!me.ug && S.embedded(nx, ny, nz, boxes, 0.12, (m.c ? S.CROUCH_H : (clamp(Number(m.sz) || 1, 0.05, 5) !== 1 ? S.P.H : 0)) * clamp(Number(m.sz) || 1, 0.05, 5), S.P.HALF * Math.min(1, clamp(Number(m.sz) || 1, 0.05, 5))));
+          let bad = blocked || hd > (me.ely || me.plane || me.mage || me.boss ? 70 : S.MOVE.SPRINT * 1.9) * el + 1.2 || Math.abs(ny - me.y) > (me.ely || me.plane || me.mage || me.boss ? 70 : 40) * el + 1.5 || (!me.ug && S.embedded(nx, ny, nz, boxes, 0.12, (m.c ? S.CROUCH_H : (szv !== 1 ? S.P.H : 0)) * szv, hwv));
           if (!bad && hd > 0.4 && !me.ug) { // sweep the path so nobody can hop through a wall between two updates
             const n = Math.ceil(hd / 0.3);
-            for (let i = 1; i < n && !bad; i++) { const f = i / n; if (S.embedded(me.x + (nx - me.x) * f, me.y + (ny - me.y) * f, me.z + (nz - me.z) * f, boxes, 0.2, m.c ? S.CROUCH_H * clamp(Number(m.sz) || 1, 0.05, 5) : 0, S.P.HALF * Math.min(1, clamp(Number(m.sz) || 1, 0.05, 5)))) bad = true; }
+            for (let i = 1; i < n && !bad; i++) { const f = i / n; if (S.embedded(me.x + (nx - me.x) * f, me.y + (ny - me.y) * f, me.z + (nz - me.z) * f, boxes, 0.2, m.c ? S.CROUCH_H * szv : 0, hwv)) bad = true; }
           }
           me.lastSt = now;
           if (bad) { send(me, { t: 'tp', x: me.x, y: me.y, z: me.z }); break; }
@@ -784,7 +923,7 @@ function tick() {
           else if (ny > me.peakY) me.peakY = ny;
           me.fall = Math.max(0, me.peakY - ny);
           me.x = nx; me.y = ny; me.z = nz;
-          me.pfly = me.plane && m.pl ? 1 : 0; me.fly = me.mage && m.fy ? 1 : 0; me.size = clamp(Number(m.sz) || 1, 0.05, 5); me.crouch = m.c ? 1 : 0; me.glide = me.ely && m.g ? 1 : 0; me.boost = me.glide && m.b ? 1 : 0;
+          me.pfly = me.plane && m.pl ? 1 : 0; me.fly = me.mage && m.fy ? 1 : 0; me.size = szv; me.crouch = m.c ? 1 : 0; me.glide = me.ely && m.g ? 1 : 0; me.boost = me.glide && m.b ? 1 : 0;
           me.yaw = Number(m.yaw) || 0; me.pitch = clamp(Number(m.pitch) || 0, -1.6, 1.6);
           me.cw = m.w === 's' ? 's' : 'p'; }
         break;
@@ -905,7 +1044,8 @@ function tick() {
         if (me.botis) { me.realName = me.realName || me.name; const bn = [...players.values()].filter((q) => q.bot).map((q) => q.name); me.name = bn.length ? bn[(Math.random() * bn.length) | 0] : 'BOT ' + BOT_NAMES[(Math.random() * BOT_NAMES.length) | 0]; }
         else if (me.realName) { me.name = me.realName; me.realName = null; }
         rosterDirty = true; syncBots(); send(me, { t: 'unlocked', on: me.botis ? 1 : 0, botis: 1 });
-      } else if (S.codeHash(m.c || '') === MAGE_CODE) { me.mage = typeof m.set === 'boolean' ? m.set : !me.mage; if (me.mage) clearModes(me, 'mage'); else me.fly = 0; send(me, { t: 'unlocked', on: me.mage ? 1 : 0, mage: 1 }); } else if (S.codeHash(m.c || '') === DIG_CODE) { me.dig = typeof m.set === 'boolean' ? m.set : !me.dig; if (me.dig) clearModes(me, 'dig'); else if (me.ug) surfaceDig(me, true); send(me, { t: 'unlocked', on: me.dig ? 1 : 0, dig: 1 }); } else if (PLANE_CODES.includes(S.codeHash(m.c || ''))) { me.plane = typeof m.set === 'boolean' ? m.set : !me.plane; if (!me.plane) me.pfly = 0; else clearModes(me, 'plane'); send(me, { t: 'unlocked', on: me.plane ? 1 : 0, plane: 1 }); } else if (S.codeHash(m.c || '') === CHUD_CODE) { me.chud = typeof m.set === 'boolean' ? m.set : !me.chud; send(me, { t: 'unlocked', on: me.chud ? 1 : 0, chud: 1 }); } else if (S.codeHash(m.c || '') === ELY_CODE) { me.ely = typeof m.set === 'boolean' ? m.set : !me.ely; if (!me.ely) me.glide = me.boost = 0; send(me, { t: 'unlocked', on: me.ely ? 1 : 0, ely: 1 }); } else if (S.codeHash(m.c || '') === SECRET_CODE) { me.secret = typeof m.set === 'boolean' ? m.set : !me.secret; if (me.secret) clearModes(me, 'secret'); send(me, { t: 'unlocked', on: me.secret ? 1 : 0 }); } else send(me, { t: 'badcode' }); break; // entering the code toggles secret mode on/off
+      } else if (S.codeHash(m.c || '') === MAGE_CODE) { me.mage = typeof m.set === 'boolean' ? m.set : !me.mage; if (me.mage) clearModes(me, 'mage'); else me.fly = 0; send(me, { t: 'unlocked', on: me.mage ? 1 : 0, mage: 1 }); } else if (BOSS_CODES.includes(S.codeHash(m.c || ''))) { toggleBoss(me, m.set); } else if (S.codeHash(m.c || '') === DIG_CODE) { me.dig = typeof m.set === 'boolean' ? m.set : !me.dig; if (me.dig) clearModes(me, 'dig'); else if (me.ug) surfaceDig(me, true); send(me, { t: 'unlocked', on: me.dig ? 1 : 0, dig: 1 }); } else if (PLANE_CODES.includes(S.codeHash(m.c || ''))) { me.plane = typeof m.set === 'boolean' ? m.set : !me.plane; if (!me.plane) me.pfly = 0; else clearModes(me, 'plane'); send(me, { t: 'unlocked', on: me.plane ? 1 : 0, plane: 1 }); } else if (S.codeHash(m.c || '') === CHUD_CODE) { me.chud = typeof m.set === 'boolean' ? m.set : !me.chud; send(me, { t: 'unlocked', on: me.chud ? 1 : 0, chud: 1 }); } else if (S.codeHash(m.c || '') === ELY_CODE) { me.ely = typeof m.set === 'boolean' ? m.set : !me.ely; if (!me.ely) me.glide = me.boost = 0; send(me, { t: 'unlocked', on: me.ely ? 1 : 0, ely: 1 }); } else if (S.codeHash(m.c || '') === SECRET_CODE) { me.secret = typeof m.set === 'boolean' ? m.set : !me.secret; if (me.secret) clearModes(me, 'secret'); send(me, { t: 'unlocked', on: me.secret ? 1 : 0 }); } else send(me, { t: 'badcode' }); break; // entering the code toggles secret mode on/off
+      case 'boss': bossAct(me, m); break;
       case 'ping': send(me, { t: 'pong', c: m.c }); break;
     }
   }

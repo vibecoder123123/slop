@@ -185,6 +185,12 @@ export function makePlayerModel(shirt, pants) {
     plane.visible = on; for (const o of [torso, legL, legR, armL, armR, headPivot]) o.visible = !on;
     if (on) wings.visible = false;
   };
+  api.setBoss = (on) => { // raid boss: hide the little person and show the Storm Golem
+    if (api.isBoss === on) return; api.isBoss = on;
+    if (on && !api.golem) { api.golem = makeGolem(); group.add(api.golem.group); }
+    if (api.golem) api.golem.group.visible = on;
+    for (const o of [torso, legL, legR, armL, armR, headPivot, cape, mageG]) o.visible = !on && (o !== cape && o !== mageG || api.isMage);
+  };
   api.setGun = (id, def) => {
     if (api.gunId === id) return;
     api.gunId = id;
@@ -234,4 +240,127 @@ export function makePlane(color = 0x5a7fa8) {
   const prop = box(1.7, 0.14, 0.1, dark, 0, 0, 3.0); prop.userData.prop = true; g.add(prop);
   g.userData.prop = prop;
   return g;
+}
+
+// ------------------------------------------------------------------ the Storm Golem (raid boss): one connected armoured body, not loose shapes
+// Built about 1.9 units tall like a person; the game scales it up (x3). Every glowing part shares one material so the whole body can change colour as it gets hurt.
+export function makeGolem() {
+  const DARK = lambert(0x3d4c70), PLATE = lambert(0x6a80ae), TRIM = lambert(0xb4cbf0), UNDER = lambert(0x1a2030), IRON = lambert(0x7488ad);
+  const glowMat = new THREE.MeshBasicMaterial({ color: 0x45e8ff }), whiteMat = new THREE.MeshBasicMaterial({ color: 0xeafcff });
+  const root = new THREE.Group(), inner = new THREE.Group(); inner.scale.setScalar(0.6); root.add(inner);
+  const G = { group: root, inner, glowMat, t: 0, ph: 0, pose: { alx: 0, arx: 0, alz: 0, arz: 0, tx: 0, ty: 0, hx: 0, iy: 0, lk: 0 } };
+  const bx = (w, h, d, m, x, y, z, par) => { const o = box(w, h, d, m, x, y, z); (par || inner).add(o); return o; };
+  // ---- legs: thigh, knee guard, shin with front plate and glow vent, wide foot
+  const mkLeg = (sd) => {
+    const l = new THREE.Group(); l.position.set(sd * 0.32, 0.95, 0); inner.add(l);
+    bx(0.46, 0.52, 0.48, PLATE, 0, -0.27, 0, l); bx(0.1, 0.44, 0.52, DARK, sd * 0.28, -0.27, 0, l); bx(0.36, 0.1, 0.4, TRIM, 0, -0.02, 0, l);
+    bx(0.52, 0.2, 0.54, DARK, 0, -0.58, -0.02, l); bx(0.3, 0.16, 0.14, TRIM, 0, -0.58, -0.3, l); bx(0.1, 0.1, 0.05, glowMat, 0, -0.58, -0.38, l);
+    bx(0.4, 0.4, 0.42, PLATE, 0, -0.78, 0, l); bx(0.3, 0.34, 0.1, DARK, 0, -0.78, -0.25, l); bx(0.06, 0.28, 0.03, glowMat, 0, -0.78, -0.31, l);
+    bx(0.5, 0.12, 0.7, DARK, 0, -0.92, -0.1, l); bx(0.44, 0.07, 0.22, TRIM, 0, -0.9, -0.42, l); bx(0.14, 0.14, 0.1, IRON, sd * 0.2, -0.62, 0.26, l);
+    return l;
+  };
+  G.legL = mkLeg(-1); G.legR = mkLeg(1);
+  // ---- hips
+  bx(0.92, 0.28, 0.56, DARK, 0, 1.0, 0); bx(0.98, 0.08, 0.62, TRIM, 0, 1.13, 0); bx(0.22, 0.08, 0.02, glowMat, 0, 1.13, -0.32);
+  for (const sd of [-1, 1]) bx(0.22, 0.36, 0.52, PLATE, sd * 0.52, 0.95, 0);
+  // ---- torso (pivots at the waist)
+  const tor = new THREE.Group(); tor.position.set(0, 1.1, 0); inner.add(tor); G.tor = tor;
+  bx(0.72, 0.34, 0.5, UNDER, 0, 0.17, 0, tor);
+  for (let i = 0; i < 3; i++) bx(0.78, 0.05, 0.54, DARK, 0, 0.07 + i * 0.1, 0, tor);
+  bx(1.28, 0.72, 0.82, PLATE, 0, 0.76, 0, tor); bx(1.04, 0.22, 0.76, DARK, 0, 1.2, 0, tor);
+  bx(1.02, 0.52, 0.12, DARK, 0, 0.78, -0.46, tor); bx(1.06, 0.06, 0.14, TRIM, 0, 1.05, -0.47, tor); bx(1.06, 0.06, 0.14, TRIM, 0, 0.51, -0.47, tor); bx(0.14, 0.52, 0.15, TRIM, 0, 0.78, -0.48, tor);
+  for (const sd of [-1, 1]) { bx(0.12, 0.4, 0.14, IRON, sd * 0.34, 0.78, -0.5, tor); bx(0.05, 0.3, 0.42, glowMat, sd * 0.66, 0.74, -0.12, tor); bx(0.5, 0.3, 0.7, DARK, sd * 0.8, 1.17, 0, tor); }
+  // chest core: glowing crystal inside a four-piece frame and a ring
+  const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.2), whiteMat); core.position.set(0, 0.8, -0.58); tor.add(core); G.core = core;
+  const coreHalo = new THREE.Mesh(new THREE.OctahedronGeometry(0.3), new THREE.MeshBasicMaterial({ color: 0x45e8ff, transparent: true, opacity: 0.32, depthWrite: false })); coreHalo.position.copy(core.position); tor.add(coreHalo); G.coreHalo = coreHalo;
+  bx(0.52, 0.08, 0.1, IRON, 0, 1.06, -0.54, tor); bx(0.52, 0.08, 0.1, IRON, 0, 0.54, -0.54, tor); bx(0.08, 0.5, 0.1, IRON, -0.26, 0.8, -0.54, tor); bx(0.08, 0.5, 0.1, IRON, 0.26, 0.8, -0.54, tor);
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.022, 6, 24), glowMat); ring.position.copy(core.position); ring.position.z -= 0.02; tor.add(ring); G.ring = ring;
+  // back: plate, twin exhaust stacks, spine ridge
+  bx(1.02, 0.62, 0.14, DARK, 0, 0.8, 0.47, tor);
+  for (const sd of [-1, 1]) { bx(0.16, 0.52, 0.16, DARK, sd * 0.3, 1.22, 0.52, tor); bx(0.12, 0.04, 0.12, glowMat, sd * 0.3, 1.5, 0.52, tor); }
+  for (let i = 0; i < 4; i++) bx(0.1, 0.1, 0.12, TRIM, 0, 0.55 + i * 0.16, 0.57, tor);
+  bx(0.32, 0.2, 0.32, UNDER, 0, 1.38, 0, tor);
+  // ---- head: helm, brow, faceplate with a glowing visor, side cheeks, crest and two antenna horns
+  const head = new THREE.Group(); head.position.set(0, 1.44, 0); tor.add(head); G.headPivot = head;
+  bx(0.54, 0.46, 0.54, PLATE, 0, 0.24, 0, head); bx(0.58, 0.1, 0.58, DARK, 0, 0.44, -0.03, head); bx(0.44, 0.3, 0.1, DARK, 0, 0.2, -0.3, head);
+  bx(0.4, 0.07, 0.04, glowMat, 0, 0.27, -0.36, head); bx(0.28, 0.025, 0.04, glowMat, 0, 0.12, -0.36, head); bx(0.4, 0.12, 0.4, DARK, 0, 0.02, -0.08, head);
+  bx(0.1, 0.3, 0.5, TRIM, 0, 0.6, 0.02, head); bx(0.1, 0.18, 0.3, DARK, 0, 0.76, 0.08, head);
+  for (const sd of [-1, 1]) {
+    bx(0.1, 0.3, 0.42, DARK, sd * 0.32, 0.2, 0, head);
+    const horn = bx(0.06, 0.42, 0.06, TRIM, sd * 0.34, 0.66, 0, head); horn.rotation.z = -sd * 0.4;
+    bx(0.09, 0.09, 0.09, glowMat, sd * 0.45, 0.88, 0, head);
+  }
+  // ---- arms (pivot at the shoulder): stacked pauldron, upper arm, elbow, big gauntlet with lightning coils, fist
+  const mkArm = (sd) => {
+    const a = new THREE.Group(); a.position.set(sd * 0.98, 2.2 - 1.1 + 0.05, 0); tor.add(a);
+    a.position.set(sd * 0.98, 1.1, 0);
+    bx(0.64, 0.14, 0.8, DARK, sd * 0.04, 0.14, 0, a); bx(0.54, 0.12, 0.7, PLATE, sd * 0.04, 0.25, 0, a); bx(0.42, 0.1, 0.58, TRIM, sd * 0.04, 0.34, 0, a);
+    bx(0.64, 0.03, 0.03, glowMat, sd * 0.04, 0.2, -0.41, a); const sp = bx(0.08, 0.32, 0.08, TRIM, sd * 0.2, 0.55, 0, a); sp.rotation.z = -sd * 0.3;
+    bx(0.36, 0.52, 0.36, PLATE, 0, -0.3, 0, a); bx(0.42, 0.18, 0.42, DARK, 0, -0.62, 0, a); bx(0.1, 0.1, 0.1, glowMat, sd * 0.2, -0.62, 0, a);
+    bx(0.48, 0.52, 0.48, PLATE, 0, -0.96, 0, a); bx(0.52, 0.36, 0.12, DARK, 0, -0.96, -0.27, a); bx(0.1, 0.4, 0.5, IRON, sd * 0.27, -0.96, 0, a);
+    for (let i = 0; i < 3; i++) { const c = new THREE.Mesh(new THREE.TorusGeometry(0.31, 0.016, 5, 16), glowMat); c.rotation.x = Math.PI / 2; c.position.y = -0.82 - i * 0.14; a.add(c); }
+    bx(0.52, 0.34, 0.52, DARK, 0, -1.32, 0, a);
+    for (let i = 0; i < 4; i++) bx(0.1, 0.1, 0.06, TRIM, -0.18 + i * 0.12, -1.22, -0.3, a);
+    bx(0.3, 0.04, 0.3, glowMat, 0, -1.5, 0, a);
+    return a;
+  };
+  G.armL = mkArm(-1); G.armR = mkArm(1);
+  // ---- storm halo behind the shoulders: a ring plus six floating blades that turn slowly
+  const halo = new THREE.Group(); halo.position.set(0, 1.2, 0.8); tor.add(halo); G.halo = halo;
+  const hr = new THREE.Mesh(new THREE.TorusGeometry(0.95, 0.045, 6, 36), glowMat); halo.add(hr);
+  const blades = new THREE.Group(); halo.add(blades); G.blades = blades;
+  for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2, b = bx(0.1, 0.46, 0.05, i % 2 ? TRIM : whiteMat, Math.cos(a) * 1.15, Math.sin(a) * 1.15, 0, blades); b.rotation.z = a; }
+  // ---- crackling sparks that jump around the arms and shoulders
+  G.sparks = []; for (let i = 0; i < 12; i++) { const sp = box(0.04, 0.3, 0.04, whiteMat, 0, 0, 0); sp.visible = false; (i % 2 ? G.armL : G.armR).add(sp); G.sparks.push(sp); }
+  // ---- storm shield bubble
+  const sh = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14), new THREE.MeshBasicMaterial({ color: 0x45e8ff, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide })); sh.scale.set(1.9, 1.7, 1.9); sh.position.y = 1.0; sh.visible = false; root.add(sh); G.shield = sh;
+  const shw = new THREE.Mesh(new THREE.SphereGeometry(1.01, 12, 8), new THREE.MeshBasicMaterial({ color: 0xbffbff, wireframe: true, transparent: true, opacity: 0.3 })); sh.add(shw); G.shieldWire = shw;
+  return G;
+}
+const _ease = (x) => x * x * (3 - 2 * x), _cl = (x) => Math.max(0, Math.min(1, x));
+// poses for each move: t = seconds since the move started
+function golemTarget(k, t) {
+  const P = { alx: 0, arx: 0, alz: 0, arz: 0, tx: 0, ty: 0, hx: 0, iy: 0, lk: 0 };
+  if (k === 'slam') {
+    if (t < 0.42) { const u = _ease(t / 0.42); P.alx = P.arx = -2.7 * u; P.tx = -0.28 * u; P.hx = -0.2 * u; }
+    else if (t < 0.7) { const u = _ease((t - 0.42) / 0.28); P.alx = P.arx = -2.7 + 2.5 * u; P.tx = -0.28 + 0.65 * u; P.hx = 0.25 * u; P.iy = -0.06 * u; }
+    else { const u = _ease(_cl((t - 0.7) / 0.5)); P.alx = P.arx = -0.2 * (1 - u); P.tx = 0.37 * (1 - u); }
+  } else if (k === 'sweep') {
+    const u = _cl(t / 0.3), v = _ease(_cl((t - 0.3) / 0.22)), w = _ease(_cl((t - 0.7) / 0.4));
+    P.ty = (0.95 * _ease(u) - 1.9 * v + 0.95 * w) * 1; P.arz = 1.45 * (1 - w); P.alz = -1.45 * (1 - w); P.arx = -0.3; P.alx = -0.3;
+  } else if (k === 'meteor') {
+    const u = _ease(_cl(t / 0.45)), d = _ease(_cl((t - 1.9) / 0.4)); P.alx = P.arx = -2.9 * u * (1 - d); P.tx = -0.2 * u * (1 - d); P.hx = -0.5 * u * (1 - d); P.alz = -0.15 * u; P.arz = 0.15 * u;
+  } else if (k === 'beam') {
+    const u = _ease(_cl(t / 0.7)), d = _ease(_cl((t - 2.3) / 0.4)); P.tx = (t < 0.8 ? -0.25 * u : 0.12) * (1 - d); P.alz = -1.1 * (t < 0.8 ? u : 0) * (1 - d); P.arz = 1.1 * (t < 0.8 ? u : 0) * (1 - d);
+    if (t >= 0.8) { P.alx = P.arx = -1.55 * (1 - d); P.alz = P.arz = 0; }
+  } else if (k === 'leap') {
+    const c = _ease(_cl(t / 0.22)), up = _ease(_cl((t - 0.22) / 0.2)); P.iy = -0.16 * c * (1 - up); P.lk = c * (1 - up); P.alx = P.arx = 0.9 * c * (1 - up) - 2.4 * up * _cl(1.4 - t);
+  } else if (k === 'chain') {
+    const u = _ease(_cl(t / 0.2)), d = _ease(_cl((t - 0.7) / 0.3)); P.arx = -1.5 * u * (1 - d); P.arz = 0.1; P.ty = -0.3 * u * (1 - d); P.alx = 0.3 * u * (1 - d);
+  } else if (k === 'shield') {
+    const u = _ease(_cl(t / 0.3)), d = _ease(_cl((t - 3.9) / 0.5)); P.alx = P.arx = -1.25 * u * (1 - d); P.alz = 0.7 * u * (1 - d); P.arz = -0.7 * u * (1 - d); P.tx = 0.12 * u * (1 - d);
+  }
+  return P;
+}
+// advance the golem's animation. v = ground speed, anim = {k,t0} or null, hpf = 0..1 health left, shield = bool, now = seconds
+export function animateGolem(G, dt, now, v, anim, hpf, shield) {
+  G.t += dt; G.ph += v * dt * 0.62;
+  const walk = Math.min(1, v / 4), sw = Math.sin(G.ph) * 0.6 * walk;
+  const T = anim ? golemTarget(anim.k, now - anim.t0) : golemTarget('', 0), P = G.pose, kk = Math.min(1, dt * 14);
+  for (const key in T) P[key] += (T[key] - P[key]) * kk;
+  G.legL.rotation.x = sw + P.lk * -0.9; G.legR.rotation.x = -sw + P.lk * -0.9;
+  G.legL.position.z = P.lk * -0.1; G.legR.position.z = P.lk * -0.1;
+  G.inner.position.y = P.iy + Math.abs(Math.sin(G.ph)) * 0.05 * walk + 0.02 * Math.sin(G.t * 1.7);
+  G.tor.rotation.x = P.tx + Math.sin(G.ph) * 0.03 * walk; G.tor.rotation.y = P.ty + Math.sin(G.ph) * 0.07 * walk;
+  G.tor.scale.y = 1 + Math.sin(G.t * 1.6) * 0.012;
+  G.armL.rotation.x = P.alx + sw * 0.7 + Math.sin(G.t * 1.2) * 0.03; G.armR.rotation.x = P.arx - sw * 0.7 - Math.sin(G.t * 1.2) * 0.03;
+  G.armL.rotation.z = P.alz + 0.07; G.armR.rotation.z = P.arz - 0.07;
+  G.headPivot.rotation.x = P.hx; G.headPivot.rotation.y = -P.ty * 0.5;
+  G.halo.rotation.z += dt * 0.5; G.blades.rotation.z -= dt * 1.4;
+  const charge = anim && anim.k === 'beam' && now - anim.t0 < 0.9 ? (now - anim.t0) / 0.9 : 0, firing = anim && anim.k === 'beam' && now - anim.t0 >= 0.8 && now - anim.t0 < 2.4;
+  const pulse = 1 + Math.sin(G.t * 4) * 0.09 + (1 - hpf) * 0.25 + charge * 1.2 + (firing ? 0.9 : 0);
+  G.core.scale.setScalar(pulse); G.coreHalo.scale.setScalar(pulse * (1 + Math.sin(G.t * 7) * 0.12)); G.core.rotation.y += dt * 2; G.core.rotation.x += dt * 1.2; G.ring.rotation.z += dt * (1.5 + (1 - hpf) * 3);
+  G.glowMat.color.setHSL(0.52 + (1 - hpf) * 0.3, 1, 0.58); // cyan when healthy, shifting to violet as it gets angrier
+  G.shield.visible = !!shield; if (shield) { G.shield.rotation.y += dt * 0.6; G.shield.scale.set(1.9 + Math.sin(G.t * 9) * 0.03, 1.7, 1.9); }
+  for (const sp of G.sparks) { if (Math.random() < dt * 14) { sp.visible = !sp.visible; sp.position.set((Math.random() - 0.5) * 0.7, -0.2 - Math.random() * 1.3, (Math.random() - 0.5) * 0.7); sp.rotation.set(Math.random() * 3, 0, Math.random() * 3); } }
 }

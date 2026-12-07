@@ -1,8 +1,8 @@
 // game.js — Block Kills client
 import * as THREE from '/three/three.module.min.js';
-import { WEAPONS, ITEMS, TIERS, tierFor, P, MOVE, ARENA, MAX_HP, PRIMARIES, SECONDARIES, getMap, getLighting, MAP_NAMES, moveAndCollide, rayWorld, sanitizeLoadout, ELY, elytraTick, CHUD_GUN, grenadePath, codeHash, CROUCH_H, CROUCH_EYE, embedded, PIT, inBush } from '/shared.js';
+import { WEAPONS, ITEMS, TIERS, tierFor, P, MOVE, ARENA, MAX_HP, PRIMARIES, SECONDARIES, getMap, getLighting, MAP_NAMES, moveAndCollide, rayWorld, sanitizeLoadout, ELY, elytraTick, CHUD_GUN, grenadePath, codeHash, CROUCH_H, CROUCH_EYE, embedded, PIT, inBush, BOSS } from '/shared.js';
 import { initAudio, sfx, toggleMute } from '/audio.js';
-import { makePlayerModel, makeGunModel, makeTag, updateTag, lambert, makePlane } from '/models.js';
+import { makePlayerModel, makeGunModel, makeTag, updateTag, lambert, makePlane, makeGolem, animateGolem } from '/models.js';
 
 const $ = (id) => document.getElementById(id);
 const QS = new URLSearchParams(location.search);
@@ -226,12 +226,20 @@ function updateRemotes(dt) {
     { const z = e.size || 1; e.model.group.scale.set(z, z * (e.fl & 32 ? 0.64 : 1), z); }
     if (e.fl & 16) { e.fwT = (e.fwT || 0) - dt; if (e.fwT <= 0) { e.fwT = 0.05; spawnBurst(s.x, s.y + 1.1, s.z, [0xffd23f, 0xff7a3d, 0xdddddd], 2, 2.5, 0.14); } }
     const info = roster.get(e.id);
-    updateTag(e.tag, info ? info.name : '...', e.hp + e.sh * 0.0, e.streak, info && myTeam >= 0 && info.team >= 0 ? (info.team === myTeam ? '#5dff7a' : '#ff6b5a') : '#fff');
+    updateTag(e.tag, info ? info.name : '...', (e.fl & 4096) ? bossInfo.hp / bossInfo.max * 100 : e.hp + e.sh * 0.0, e.streak, info && myTeam >= 0 && info.team >= 0 ? (info.team === myTeam ? '#5dff7a' : '#ff6b5a') : '#fff');
     const dist = Math.hypot(s.x - me.x, s.z - me.z);
     e.tag.sprite.visible = dist < 70 && !(radar && false) && !(e.fl & 128) && !(e.fl & 2048);
     e.model.group.visible = !(e.fl & 128) && (!(e.fl & 2048) || dist < 5); // someone hiding in a bush only shows when you're right next to them
     e.model.setMage(!!(e.fl & 512)); e.model.inf.visible = !!(e.fl & 1024); if (e.fl & 1024) e.model.inf.rotation.y += dt;
     if (e.fl & 512) { e.model.mageOrbs.rotation.y += dt * (e.fl & 256 ? 5 : 2.2); e.model.mageG.position.y = (e.fl & 256) ? 0.15 + Math.sin(time * 3) * 0.08 : 0; if ((e.fl & 256) && Math.random() < dt * 25) spawnBurst(s.x, s.y + 0.4, s.z, [0xb36bff, 0x5ec8ff, 0xffffff], 2, 1.4, 0.14); }
+    { const isB = !!(e.fl & 4096); e.model.setBoss(isB);
+      if (isB) {
+        const gl = e.model.golem, hb = bossInfo.id === e.id ? bossInfo.hp / bossInfo.max : 1;
+        animateGolem(gl, dt, time, v, e.banim || null, hb, !!(e.fl & 8192));
+        const sp = Math.sin(gl.ph);
+        if (e.lastSp !== undefined && Math.sign(sp) !== Math.sign(e.lastSp) && v > 2) { const dd = Math.hypot(s.x - me.x, s.z - me.z); if (dd < 45) { shake = Math.max(shake, 0.22 * (1 - dd / 45)); if (dd < 30) sfx.step(); } }
+        e.lastSp = sp;
+      } }
     digMarker(e, !!(e.fl & 128), s.x, s.z, dt);
   }
 }
@@ -355,6 +363,7 @@ function connect() {
     if (save.planeCode && save.planeOn) send({ t: 'code', c: save.planeCode, set: true });
     if (save.digCode && save.digOn) send({ t: 'code', c: save.digCode, set: true });
     if (save.mageCode && save.mageOn) send({ t: 'code', c: save.mageCode, set: true });
+    if (save.bossCode && save.bossOn) send({ t: 'code', c: save.bossCode, set: true });
     if (save.botCode && save.botOn) send({ t: 'code', c: save.botCode, set: true });
   };
   ws.onmessage = (ev) => { let m; try { m = JSON.parse(ev.data); } catch { return; } onMsg(m); };
@@ -426,19 +435,31 @@ function onMsg(m) {
     case 'hit': onHit(m); break;
     case 'hurt': onHurt(m); break;
     case 'kill': onKillFeed(m); break;
+    case 'bfx': onBossFx(m); break;
+    case 'bossup': showBanner('⚡ THE STORM GOLEM HAS ARRIVED', m.n.toUpperCase() + ' is the boss'); sfx.tier(); break;
+    case 'bossdown': showBanner('STORM GOLEM DEFEATED', m.n + ' landed the final hit'); sfx.tier(); break;
     case 'reward': onReward(m); break;
     case 'tier': showBanner(m.at + ' KILL STREAK', m.name.toUpperCase() + ' unlocked'); sfx.tier(); break;
     case 'fx': onFx(m); break;
     case 'boom': onBoom(m); break;
     case 'bombok': if (m.k === 'n') nukeCd = m.cd; else bombCd = m.cd; break;
     case 'unlocked':
-      if (m.auto) { if (m.mage) setMage(false); else if (m.dig) setDig(false); else if (m.plane) setPlane(false); else setSecret(false); break; } // another mode took over: switch this one off quietly
+      if (m.auto) { if (m.boss) setBoss(false); else if (m.mage) setMage(false); else if (m.dig) setDig(false); else if (m.plane) setPlane(false); else setSecret(false); break; } // another mode took over: switch this one off quietly
       if (m.botis) {
         save.botOn = !!m.on; persist();
         if (pendingCode) {
           if (m.on) save.botCode = pendingCode; persist(); pendingCode = '';
           notice(m.on ? '🤖 Disguise ON: bots leave you alone' : '🤖 Disguise OFF', m.on ? '#7CFC9A' : '#ffd23f');
           $('codeMsg').textContent = m.on ? '✅ DISGUISE ON (enter code again to switch off)' : '🤖 Disguise OFF (enter code again to switch on)';
+        } break;
+      }
+      if (m.boss) {
+        if (m.busy) { notice('⚡ Someone is already the Storm Golem', '#ffd23f'); if (pendingCode) { pendingCode = ''; $('codeMsg').textContent = '⚡ Another player is already the boss'; } break; }
+        setBoss(!!m.on);
+        if (pendingCode) {
+          if (m.on) save.bossCode = pendingCode; persist(); pendingCode = '';
+          notice(m.on ? '⚡ STORM GOLEM: LMB slam · RMB sweep · Q meteors · E beam · R leap · C chain · F shield' : '⚡ Storm Golem OFF', m.on ? '#45e8ff' : '#ffd23f');
+          $('codeMsg').textContent = m.on ? '✅ STORM GOLEM ON: LMB slam · RMB sweep · Q meteors · E beam · R leap · C chain · F shield (enter code again to switch off)' : '⚡ Storm Golem OFF (enter code again to switch on)';
         } break;
       }
       if (m.mage) {
@@ -520,6 +541,7 @@ function onSnapshot(m) {
     e.hp = a[6]; e.sh = a[7]; e.streak = a[8]; e.wid = a[9]; e.fl = a[10]; e.size = a[11] || 1;
   }
   for (const id of [...remotes.keys()]) if (!seen.has(id)) removeRemote(id, true);
+  if (m.bb) { bossInfo.on = true; bossInfo.id = m.bb[0]; bossInfo.hp = m.bb[1]; bossInfo.max = m.bb[2]; bossInfo.sh = m.bb[3]; } else bossInfo.on = false;
   const gseen = new Set();
   for (const g of m.gs) {
     gseen.add(g[0]);
@@ -539,7 +561,7 @@ function onSnapshot(m) {
 function onSpawn(m) {
   endGlide(); ug = false; me.pit = false; flying = false; stunT = 0; me.x = m.x; me.y = m.y; me.z = m.z; me.vx = me.vy = me.vz = 0; me.onGround = true;
   me.yaw = m.yaw; me.pitch = 0; recoilP = recoilY = 0;
-  me.alive = true; me.hp = MAX_HP; me.shield = 0; me.streak = 0; me.fl = 0;
+  me.alive = true; me.hp = MAX_HP; me.shield = 0; me.streak = 0; me.fl = 0; bossLeap = 0; bossAnimSelf = null;
   protUntil = performance.now() + m.prot;
   slot = 'p';
   ammo.p = WEAPONS[activeLoadout.p].mag; ammo.s = WEAPONS[activeLoadout.s].mag;
@@ -608,7 +630,7 @@ function onHurt(m) {
 function onKillFeed(m) {
   const feed = $('killfeed');
   const d = document.createElement('div');
-  const wname = m.w === 'grenade' ? '💣' : m.w === 'spear' ? '🔱 Spear' : m.w === 'mace' ? '🔨 Mace' : m.w === 'wind' ? '🌀 Wind' : m.w === 'sword' ? '⛏️ Dig Sword' : m.w === 'void' ? '🔮 Ojog' : m.w === 'bomb' ? '✈️ Bomb' : m.w === 'nuke' ? '☢️ Nuke' : (WEAPONS[m.w] ? WEAPONS[m.w].name : '');
+  const wname = m.w === 'grenade' ? '💣' : m.w === 'spear' ? '🔱 Spear' : m.w === 'mace' ? '🔨 Mace' : m.w === 'wind' ? '🌀 Wind' : m.w === 'sword' ? '⛏️ Dig Sword' : m.w === 'void' ? '🔮 Ojog' : m.w === 'golem' ? '⚡ Storm Golem' : m.w === 'bomb' ? '✈️ Bomb' : m.w === 'nuke' ? '☢️ Nuke' : (WEAPONS[m.w] ? WEAPONS[m.w].name : '');
   d.textContent = m.self ? m.vn + ' blew themselves up' : m.kn + '  [' + wname + ']' + (m.hs ? ' 🎯' : '') + '  ' + m.vn + (m.ks >= 3 ? '   🔥' + m.ks : '');
   if (m.k === myId || m.v === myId) d.className = 'me';
   feed.appendChild(d);
@@ -727,6 +749,7 @@ function ugStep(dt) { // moving through the dirt: no walls, just the arena edge
 }
 let mySize = Math.min(5, Math.max(0.05, Number(save.size) || 1));
 function setSize(v) {
+  if (bossOn) { notice('The Storm Golem has a fixed size', '#ffd23f'); return; }
   if (!(v >= 0.05 && v <= 5)) { notice('/size needs a number from 0.05 to 5 (1 = normal)', '#ffd23f'); return; }
   if (v > mySize && me.alive && embedded(me.x, me.y, me.z, MAP.boxes, 0.05, P.H * v)) { notice('No room to grow here', '#ffd23f'); sfx.deny(); return; }
   mySize = Math.round(v * 100) / 100; save.size = mySize; persist(); notice('Size set to ' + mySize + (mySize === 1 ? ' (normal)' : ''), '#7CFC9A');
@@ -822,6 +845,125 @@ function toggleFly() { if (!mageReady()) return; flying = !flying; if (flying) {
 function doBlink() { if (!mageReady() || blinkCd > 0) return; blinkCd = 0.08; viewBasis(); send({ t: 'blink', d: [r3(_f.x), r3(_f.y), r3(_f.z)] }); sfx.firework && sfx.firework(); }
 function doShock() { if (!mageReady() || shockCd > 0) return; shockCd = 0.08; send({ t: 'shock' }); }
 function doDomain() { if (!mageReady() || domCd > 0) return; send({ t: 'domain' }); }
+
+// ------------------------------------------------------------------ raid boss: the Storm Golem (7 moves, third person, huge health bar)
+let bossOn = false, bossL = false, bossR = false, bossLeap = 0, golemSelf = null, bossAnimSelf = null, bossHudEl = null, bossBarEl = null, bossStepSp;
+const bossCd = {}, bossInfo = { on: false, id: 0, hp: 0, max: 1, sh: 0 }, bossBeams = new Set(), bossBeamMeshes = new Map(), bossFx = [];
+const BOSS_MOVES = [['slam', 'LMB', 'Slam'], ['sweep', 'RMB', 'Sweep'], ['meteor', 'Q', 'Meteors'], ['beam', 'E', 'Beam'], ['leap', 'R', 'Leap'], ['chain', 'C', 'Chain'], ['shield', 'F', 'Shield']];
+const STORM = 0x45e8ff;
+function ensureBossUi() {
+  if (bossHudEl) return;
+  bossHudEl = document.createElement('div'); bossHudEl.style.cssText = 'position:fixed;left:50%;bottom:112px;transform:translateX(-50%);display:none;gap:6px;z-index:20;font:700 11px system-ui,sans-serif;color:#dff8ff';
+  for (const [k, key, name] of BOSS_MOVES) {
+    const c = document.createElement('div'); c.dataset.k = k; c.style.cssText = 'position:relative;width:62px;height:54px;border-radius:8px;background:rgba(10,20,35,.78);border:1px solid #45e8ff;text-align:center;overflow:hidden';
+    c.innerHTML = '<div style="margin-top:6px;font-size:13px;color:#45e8ff">' + key + '</div><div style="margin-top:3px">' + name + '</div><div class="cdo" style="position:absolute;left:0;right:0;bottom:0;height:0;background:rgba(0,0,0,.62)"></div><div class="cdt" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:18px"></div>';
+    bossHudEl.appendChild(c);
+  }
+  document.body.appendChild(bossHudEl);
+  bossBarEl = document.createElement('div'); bossBarEl.style.cssText = 'position:fixed;left:50%;top:128px;transform:translateX(-50%);width:min(620px,70vw);display:none;z-index:19;text-align:center;font:800 13px system-ui,sans-serif;color:#dff8ff;letter-spacing:.12em;text-shadow:0 0 6px #000';
+  bossBarEl.innerHTML = '<div class="bn" style="margin-bottom:3px"></div><div style="height:20px;border:2px solid #0b1626;border-radius:6px;background:#0b1626;overflow:hidden;box-shadow:0 0 14px rgba(69,232,255,.5)"><div class="bf" style="height:100%;width:100%;background:linear-gradient(90deg,#1aa8d8,#45e8ff);transition:width .15s"></div></div><div class="bt" style="margin-top:2px;font-size:11px;opacity:.85"></div>';
+  document.body.appendChild(bossBarEl);
+}
+function setBoss(on) {
+  bossOn = on; save.bossOn = on; persist(); ensureBossUi(); bossHudEl.style.display = on ? 'flex' : 'none'; $('ammo').style.display = on ? 'none' : ''; $('items').style.display = on ? 'none' : '';
+  if (on) {
+    mySize = BOSS.SIZE; ads = false; reloading = false; flying = false; bossL = bossR = false;
+    if (!golemSelf) { golemSelf = makeGolem(); golemSelf.group.traverse((o) => { if (o.isMesh) o.castShadow = true; }); scene.add(golemSelf.group); }
+    for (const k in BOSS.CD) bossCd[k] = 0;
+  } else { mySize = Math.min(5, Math.max(0.05, Number(save.size) || 1)); bossLeap = 0; bossL = bossR = false; if (golemSelf) { scene.remove(golemSelf.group); golemSelf = null; } bossBeams.delete(myId); }
+}
+function doBoss(a) {
+  if (!bossOn || !me.alive || !locked || phase !== 'active' || stunT > 0 || me.pit || (bossCd[a] || 0) > 0) return;
+  bossCd[a] = BOSS.CD[a]; send({ t: 'boss', a });
+  if (a === 'leap') { me.vy = 19; me.vx = -Math.sin(me.yaw) * 13; me.vz = -Math.cos(me.yaw) * 13; me.onGround = false; kbT = 1.4; bossLeap = 0.001; }
+}
+function boltFx(pts) {
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1], b = pts[i], n = 9, g = new THREE.Group(); let px = a[0], py = a[1], pz = a[2];
+    for (let j = 1; j <= n; j++) {
+      const f = j / n, j2 = j === n ? 0 : 0.7, x = a[0] + (b[0] - a[0]) * f + (Math.random() - 0.5) * j2, y = a[1] + (b[1] - a[1]) * f + (Math.random() - 0.5) * j2, z = a[2] + (b[2] - a[2]) * f + (Math.random() - 0.5) * j2;
+      const len = Math.hypot(x - px, y - py, z - pz) || 0.01, seg = new THREE.Mesh(BOXGEO, new THREE.MeshBasicMaterial({ color: j % 2 ? 0xffffff : STORM, transparent: true, opacity: 1 }));
+      seg.scale.set(0.16, 0.16, len); seg.position.set((x + px) / 2, (y + py) / 2, (z + pz) / 2); seg.lookAt(x, y, z); g.add(seg); px = x; py = y; pz = z;
+    }
+    scene.add(g); bossFx.push({ m: g, t: 0, life: 0.4, kind: 'fade' });
+    spawnBurst(b[0], b[1], b[2], [STORM, 0xffffff], 10, 6, 0.18);
+  }
+}
+function onBossFx(m) {
+  const own = m.id === myId, e = own ? null : remotes.get(m.id);
+  const near = (x, z, r, amt) => { const d = Math.hypot(x - me.x, z - me.z); if (d < r) shake = Math.max(shake, amt * (1 - d / r)); };
+  switch (m.k) {
+    case 'slam': case 'sweep': case 'meteor': case 'beam': case 'leap': case 'chain': case 'shield': { const a = { k: m.k, t0: time }; if (own) bossAnimSelf = a; else if (e) e.banim = a; if (m.k === 'shield') sfx.firework && sfx.firework(); break; }
+    case 'slamhit': addRing(m.x, m.y + 0.2, m.z, 18, STORM, 0.75); addRing(m.x, m.y + 0.5, m.z, 9, 0xffffff, 0.5); spawnBurst(m.x, m.y + 0.5, m.z, [0x7a8aa8, STORM, 0xffffff], 30, 10, 0.3); sfx.boom(); near(m.x, m.z, 45, 0.9); break;
+    case 'sweephit': {
+      const g = new THREE.Group(); g.position.set(m.x, m.y + 0.4, m.z); g.rotation.y = m.yaw + Math.PI / 2;
+      const arc = new THREE.Mesh(new THREE.CircleGeometry(14, 28, -1.22, 2.44), new THREE.MeshBasicMaterial({ color: STORM, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false })); arc.rotation.x = -Math.PI / 2; g.add(arc);
+      scene.add(g); bossFx.push({ m: g, t: 0, life: 0.35, kind: 'fade', grow: 0.25 }); sfx.boom(); near(m.x, m.z, 35, 0.5); break;
+    }
+    case 'mt': {
+      const g = new THREE.Group(); g.position.set(m.x, m.y + 0.12, m.z);
+      const ring = new THREE.Mesh(new THREE.RingGeometry(0.82, 1, 40), new THREE.MeshBasicMaterial({ color: 0xff6a3d, transparent: true, opacity: 0.6, side: THREE.DoubleSide, depthWrite: false })); ring.rotation.x = -Math.PI / 2; ring.scale.setScalar(6.5); g.add(ring);
+      const dot = new THREE.Mesh(new THREE.CircleGeometry(1, 28), new THREE.MeshBasicMaterial({ color: 0xff6a3d, transparent: true, opacity: 0.14, side: THREE.DoubleSide, depthWrite: false })); dot.rotation.x = -Math.PI / 2; dot.scale.setScalar(6.5); g.add(dot);
+      const rock = new THREE.Group(); rock.add(new THREE.Mesh(BOXGEO, lambert(0x2a3246))); rock.children[0].scale.set(2.6, 2.6, 2.6); const gl = new THREE.Mesh(BOXGEO, new THREE.MeshBasicMaterial({ color: STORM })); gl.scale.set(1.5, 1.5, 1.5); rock.add(gl); g.add(rock);
+      scene.add(g); bossFx.push({ m: g, rock, ring, t: 0, d: m.d, life: m.d + 2.5, kind: 'meteor', x: m.x, z: m.z }); break;
+    }
+    case 'mthit': {
+      for (let i = bossFx.length - 1; i >= 0; i--) { const f = bossFx[i]; if (f.kind === 'meteor' && Math.abs(f.x - m.x) < 0.2 && Math.abs(f.z - m.z) < 0.2) { scene.remove(f.m); bossFx.splice(i, 1); break; } }
+      addRing(m.x, m.y + 0.2, m.z, 6.5, 0xff9a3d, 0.5); addRing(m.x, m.y + 0.4, m.z, 3.5, 0xffffff, 0.35); spawnBurst(m.x, m.y + 1, m.z, [STORM, 0xffffff, 0x7a8aa8, 0xff9a3d], 26, 10, 0.3); sfx.boom(); near(m.x, m.z, 50, 0.8); break;
+    }
+    case 'beamon': bossBeams.add(m.id); sfx.boom(); break;
+    case 'beamoff': { bossBeams.delete(m.id); const b = bossBeamMeshes.get(m.id); if (b) b.visible = false; break; }
+    case 'stomp': addRing(m.x, m.y + 0.2, m.z, 17, STORM, 0.7); addRing(m.x, m.y + 0.5, m.z, 10, 0xffffff, 0.5); addRing(m.x, m.y + 0.8, m.z, 5, 0xb36bff, 0.4); spawnBurst(m.x, m.y + 0.6, m.z, [0x7a8aa8, STORM, 0xffffff], 40, 12, 0.34); sfx.boom(); near(m.x, m.z, 65, 1.2); break;
+    case 'chainhit': boltFx(m.pts); sfx.boom(); break;
+  }
+}
+function updateBossFx(dt) {
+  ensureBossUi();
+  for (const k in bossCd) bossCd[k] -= dt;
+  if (bossOn) {
+    for (const c of bossHudEl.children) {
+      const k = c.dataset.k, cd = Math.max(0, bossCd[k] || 0), on = k === 'shield' && me.fl & 8192;
+      c.firstChild.nextSibling.nextSibling.style.height = (cd > 0 ? cd / BOSS.CD[k] * 100 : 0) + '%';
+      c.lastChild.textContent = cd > 0 ? Math.ceil(cd) : ''; c.style.borderColor = on ? '#ffffff' : '#45e8ff'; c.style.opacity = cd > 0 ? 0.85 : 1;
+    }
+    if (locked && me.alive) { if (bossL) doBoss('slam'); if (bossR) doBoss('sweep'); }
+  }
+  const showBar = bossInfo.on && phase === 'active' && me.alive;
+  bossBarEl.style.display = showBar ? 'block' : 'none';
+  if (showBar) {
+    const info = roster.get(bossInfo.id), f = Math.max(0, bossInfo.hp / bossInfo.max);
+    bossBarEl.querySelector('.bn').textContent = '⚡ STORM GOLEM — ' + (info ? info.name : '') + (bossInfo.sh ? '  🛡 SHIELDED' : '');
+    const bf = bossBarEl.querySelector('.bf'); bf.style.width = (f * 100) + '%'; bf.style.background = bossInfo.sh ? 'linear-gradient(90deg,#9aa8ff,#ffffff)' : f < 0.3 ? 'linear-gradient(90deg,#8a2be2,#d36bff)' : 'linear-gradient(90deg,#1aa8d8,#45e8ff)';
+    bossBarEl.querySelector('.bt').textContent = Math.ceil(bossInfo.hp) + ' / ' + bossInfo.max;
+  }
+  if (golemSelf) {
+    const g = golemSelf.group, hs = Math.hypot(me.vx, me.vz);
+    g.visible = me.alive; g.position.set(me.x, me.y, me.z); g.rotation.y = me.yaw; g.scale.setScalar(BOSS.SIZE);
+    animateGolem(golemSelf, dt, time, me.onGround ? hs : 0, bossAnimSelf, bossInfo.on && bossInfo.id === myId ? bossInfo.hp / bossInfo.max : 1, !!(me.fl & 8192));
+    const sp = Math.sin(golemSelf.ph); if (bossStepSp !== undefined && Math.sign(sp) !== Math.sign(bossStepSp) && hs > 2 && me.onGround) { shake = Math.max(shake, 0.2); sfx.step(); } bossStepSp = sp;
+  }
+  if (bossLeap > 0) { bossLeap += dt; if (me.onGround && bossLeap > 0.3) { send({ t: 'boss', a: 'land' }); bossLeap = 0; kbT = 0; me.vx = me.vz = 0; } else if (bossLeap > 4) bossLeap = 0; }
+  for (const id of bossBeams) { // lightning beams: from the core along where the boss looks, stopping at walls
+    let ox, oy, oz, yaw, pitch;
+    if (id === myId) { ox = me.x; oy = me.y + 3.4; oz = me.z; yaw = me.yaw; pitch = me.pitch; }
+    else { const e = remotes.get(id); if (!e || !e.last) continue; ox = e.last.x; oy = e.last.y + 3.4; oz = e.last.z; yaw = e.last.yaw; pitch = e.last.pitch; }
+    const cp = Math.cos(pitch), dx = -Math.sin(yaw) * cp, dy = Math.sin(pitch), dz = -Math.cos(yaw) * cp;
+    const wl = rayWorld(MAP.boxes, ox, oy, oz, dx, dy, dz, 70), len = wl < 0 ? 70 : wl;
+    let b = bossBeamMeshes.get(id);
+    if (!b) { b = new THREE.Group(); const o = new THREE.Mesh(BOXGEO, new THREE.MeshBasicMaterial({ color: STORM, transparent: true, opacity: 0.45, depthWrite: false })), i = new THREE.Mesh(BOXGEO, new THREE.MeshBasicMaterial({ color: 0xffffff })); b.add(o, i); b.userData = { o, i }; scene.add(b); bossBeamMeshes.set(id, b); }
+    b.visible = true; const w = 1 + Math.sin(time * 40) * 0.12; b.userData.o.scale.set(2.2 * w, 2.2 * w, len); b.userData.i.scale.set(0.8, 0.8, len);
+    b.position.set(ox + dx * len / 2, oy + dy * len / 2, oz + dz * len / 2); b.lookAt(ox + dx * len, oy + dy * len, oz + dz * len);
+    if (Math.random() < dt * 30) spawnBurst(ox + dx * len, oy + dy * len, oz + dz * len, [STORM, 0xffffff], 2, 5, 0.25);
+    if (Math.random() < dt * 50) { const f = Math.random() * len; spawnBurst(ox + dx * f, oy + dy * f, oz + dz * f, [STORM, 0xffffff], 1, 3, 0.2); } // crackling sparks along the whole beam
+  }
+  for (let i = bossFx.length - 1; i >= 0; i--) {
+    const f = bossFx[i]; f.t += dt;
+    if (f.t >= f.life) { scene.remove(f.m); bossFx.splice(i, 1); continue; }
+    if (f.kind === 'fade') { const k = f.t / f.life; f.m.traverse((o) => { if (o.material && o.material.transparent) o.material.opacity = Math.max(0, 1 - k) * (o.material.userData.o || 0.55); }); if (f.grow) f.m.scale.setScalar(1 + k * f.grow); }
+    else if (f.kind === 'meteor') { const k = Math.min(1, f.t / f.d); f.rock.position.y = 0.12 + (1 - k * k) * 70; f.rock.rotation.x += dt * 2; f.rock.rotation.y += dt * 3; f.ring.material.opacity = 0.35 + k * 0.5; f.ring.scale.setScalar(6.5 * (0.9 + 0.1 * Math.sin(f.t * 10))); if (f.t > f.d) f.rock.visible = false; }
+  }
+}
+
 let planeOn = false, bombCd = 0, nukeCd = 0, planeSelf = null, planeBank = 0, nukeFlash = 0, planeHud = null;
 function setPlane(on) {
   planeOn = on; save.planeOn = on; persist();
@@ -1063,9 +1205,10 @@ function updateHUD() {
   setText('hCoins', save.coins);
   setStyle('hpbar', 'width', '100%');
   const hpEl = $('hpbar').firstChild;
-  const hpw = clamp(me.hp, 0, MAX_HP) + '%';
-  if (hudCache.hpw !== hpw) { hudCache.hpw = hpw; hpEl.style.width = hpw; hpEl.style.background = me.hp > 50 ? '#4cd964' : me.hp > 25 ? '#ffcc00' : '#ff3b30'; }
-  setText('hpText', Math.ceil(me.hp));
+  const hpv = bossOn && bossInfo.on ? bossInfo.hp / bossInfo.max * 100 : me.hp;
+  const hpw = clamp(hpv, 0, MAX_HP) + '%';
+  if (hudCache.hpw !== hpw) { hudCache.hpw = hpw; hpEl.style.width = hpw; hpEl.style.background = hpv > 50 ? '#4cd964' : hpv > 25 ? '#ffcc00' : '#ff3b30'; }
+  setText('hpText', bossOn && bossInfo.on ? Math.ceil(bossInfo.hp) : Math.ceil(me.hp));
   const sh = $('shieldbar').firstChild; const shw = clamp(me.shield / 80 * 100, 0, 100) + '%';
   if (hudCache.shw !== shw) { hudCache.shw = shw; sh.style.width = shw; }
   const w = W();
@@ -1286,10 +1429,11 @@ document.addEventListener('mousemove', (e) => {
 });
 document.addEventListener('mousedown', (e) => {
   if (!locked) return;
+  if (bossOn) { if (e.button === 0) bossL = true; if (e.button === 2) bossR = true; return; }
   if (e.button === 0) mouseDown = true;
   if (e.button === 2) ads = true;
 });
-document.addEventListener('mouseup', (e) => { if (e.button === 0) mouseDown = false; if (e.button === 2) ads = false; });
+document.addEventListener('mouseup', (e) => { if (e.button === 0) bossL = false; if (e.button === 2) bossR = false; if (e.button === 0) mouseDown = false; if (e.button === 2) ads = false; });
 document.addEventListener('contextmenu', (e) => e.preventDefault());
 addEventListener('blur', () => { mouseDown = false; ads = false; for (const k in keys) keys[k] = false; });
 document.addEventListener('wheel', (e) => { if (locked && me.alive) switchTo(slot === 'p' ? 's' : 'p'); }, { passive: true });
@@ -1310,6 +1454,7 @@ document.addEventListener('keydown', (e) => {
   if (!started) return;
   if (!me.alive) { if (!$('xhModal').classList.contains('hidden')) return; if ((e.code === 'Enter' || e.code === 'Space') && !e.repeat) { e.preventDefault(); deployNow(); } return; }
   if (!locked) return;
+  if (bossOn) { const mv = { KeyQ: 'meteor', KeyE: 'beam', KeyR: 'leap', KeyC: 'chain', KeyF: 'shield' }[e.code]; if (mv) { if (!e.repeat) doBoss(mv); return; } if (e.code === 'KeyV' || e.code === 'KeyX' || e.code === 'KeyG' || e.code === 'KeyT' || e.code === 'KeyY' || e.code === 'KeyU' || e.code === 'KeyH') return; }
   if (e.code === 'Digit1') switchTo('p');
   else if (e.code === 'Digit2') switchTo('s');
   else if (e.code === 'KeyR') startReload();
@@ -1428,13 +1573,13 @@ function updateMe(dt) {
   let fw = (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0), st = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0);
   if (!locked) { fw = 0; st = 0; }
   if (stunT > 0) { stunT -= dt; fw = 0; st = 0; me.vx = 0; me.vz = 0; dashT = 0; }
-  const wantCrouch = !!(keys.KeyV && !secretOn && !digOn || keys.KeyZ) && locked && !gliding && !planeOn && !ug && !(mageOn && flying); // V crouches (when the spear isn't on V); Z always does
+  const wantCrouch = !bossOn && !!(keys.KeyV && !secretOn && !digOn || keys.KeyZ) && locked && !gliding && !planeOn && !ug && !(mageOn && flying); // V crouches (when the spear isn't on V); Z always does
   // stand up only if there's room above (so you can crouch under low gaps and stay low until clear)
   crouching = wantCrouch || (crouching && embedded(me.x, me.y, me.z, MAP.boxes, 0.05, P.H * mySize, P.HALF * Math.min(1, mySize)));
   me.hw = P.HALF * Math.min(1, mySize); me.h = crouching ? CROUCH_H * mySize : (mySize !== 1 ? P.H * mySize : 0); crouchK += ((crouching ? 1 : 0) - crouchK) * Math.min(1, dt * 12);
   sprinting = !!keys.ShiftLeft && fw > 0 && adsT < 0.3 && locked && !crouching;
   const adren = me.fl & 2 ? ITEMS.adrenaline.speed : 1;
-  const speed = (sprinting ? MOVE.SPRINT : MOVE.WALK) * w.speed * (tier ? tier.speed : 1) * adren * (1 - adsT * 0.3) * (crouching ? 0.45 : 1) * (mageOn && flying ? 1.5 : 1);
+  const speed = (sprinting ? MOVE.SPRINT : MOVE.WALK) * w.speed * (tier ? tier.speed : 1) * adren * (1 - adsT * 0.3) * (crouching ? 0.45 : 1) * (mageOn && flying ? 1.5 : 1) * (bossOn ? (bossBeams.has(myId) ? 0.35 : 0.88) : 1);
   let wx = -Math.sin(me.yaw) * fw + Math.cos(me.yaw) * st;
   let wz = -Math.cos(me.yaw) * fw - Math.sin(me.yaw) * st;
   const l = Math.hypot(wx, wz); if (l > 1) { wx /= l; wz /= l; }
@@ -1482,7 +1627,7 @@ function updateMe(dt) {
   if (secretOn && locked && mouseDown && performance.now() >= secCd.mace) doMelee('mace');
   // shooting
   if (locked && switchT <= 0) {
-    const want = !secretOn && !planeOn && !digOn && stunT <= 0 && mouseDown && (w.auto || !firedClick);
+    const want = !bossOn && !secretOn && !planeOn && !digOn && stunT <= 0 && mouseDown && (w.auto || !firedClick);
     if (want && fireCd <= 0 && !reloading && !(sprinting && false)) {
       if (ammo[slot] > 0) {
         doShoot(); ammo[slot]--; fireCd = 1 / w.rof; if (!w.auto) firedClick = true;
@@ -1498,6 +1643,13 @@ function updateMe(dt) {
     const fx = -Math.sin(me.yaw), fz = -Math.cos(me.yaw);
     camera.position.set(me.x - fx * 7, 6.5, me.z - fz * 7);
     camera.lookAt(me.x + fx * 5, 0, me.z + fz * 5);
+  } else if (bossOn) { // third person, well behind the golem
+    const cp = Math.cos(me.pitch), fx = -Math.sin(me.yaw) * cp, fy = Math.sin(me.pitch), fz = -Math.cos(me.yaw) * cp;
+    const px = me.x, py = me.y + 4.6, pz = me.z;
+    let cx = -fx * 15, cy = -fy * 15 + 1.5, cz = -fz * 15; const cl = Math.hypot(cx, cy, cz), wh = rayWorld(MAP.boxes, px, py, pz, cx / cl, cy / cl, cz / cl, cl); // pull the camera in so walls never block the view
+    const kc = wh >= 0 ? Math.max(1.5, wh - 0.7) / cl : 1;
+    camera.position.set(px + cx * kc + sx, Math.max(0.8, py + cy * kc) + sx, pz + cz * kc);
+    camera.lookAt(px + fx * 20, py + fy * 20, pz + fz * 20);
   } else if (planeOn) { // third person, behind and above the plane
     const cp = Math.cos(me.pitch), fx = -Math.sin(me.yaw) * cp, fy = Math.sin(me.pitch), fz = -Math.cos(me.yaw) * cp;
     const px = me.x, py = me.y + 0.9, pz = me.z;
@@ -1514,7 +1666,7 @@ function updateMe(dt) {
   // viewmodel
   setViewGun(chudOn ? 'chud' : activeLoadout[slot]);
   const scoped = w.scope && adsT > 0.85;
-  vm.visible = !scoped && !secretOn && !planeOn && !digOn && swingT <= 0;
+  vm.visible = !bossOn && !scoped && !secretOn && !planeOn && !digOn && swingT <= 0;
   $('scope').style.display = scoped ? 'block' : 'none';
   $('crosshair').style.display = planeOn || ug ? 'none' : scoped || adsT > 0.6 && w.ads === 0 ? 'none' : 'block';
   const rp = reloading ? Math.sin((1 - reloadT / reloadTotal) * Math.PI) : 0;
@@ -1548,7 +1700,7 @@ function frame() {
   const dt = Math.min(0.05, (t - last) / 1000); last = t; time += dt;
   fpsN++; fpsT += dt; if (fpsT >= 1) { fps = fpsN; fpsN = 0; fpsT = 0; }
   if (me.alive) updateMe(dt); else { updateLobbyCam(dt); gliding = false; }
-  bombCd -= dt; nukeCd -= dt; updateNukeBalls(dt); updateDigFx(dt); updateMageFx(dt);
+  bombCd -= dt; nukeCd -= dt; updateNukeBalls(dt); updateDigFx(dt); updateMageFx(dt); updateBossFx(dt);
   if (!me.alive) ug = false;
   if (planeOn && planeHud) planeHud.textContent = '✈️ C BOMB' + (bombCd > 0 ? ' …' : '') + '   ·   F NUKE' + (nukeCd > 0 ? ' ' + Math.ceil(nukeCd) + 's' : ' READY') + '   ·   A/D turn  W/S speed';
   if (planeSelf && !me.alive) planeSelf.visible = false; else if (planeSelf) planeSelf.visible = planeOn;
@@ -1670,4 +1822,4 @@ renderAll();
 frame();
 
 // debug hook for automated smoke tests
-window.__bk = { loadMap, get MAP() { return MAP; }, me, remotes, set locked(v) { locked = v; }, set mouseDown(v) { mouseDown = v; }, get ammo() { return ammo; }, get phase() { return phase; }, get connected() { return connected; }, roster, save, spawnChud, chudSigns };
+window.__bk = { get beamOn() { return [...bossBeams].length; }, get beamVis() { return [...bossBeamMeshes.values()].filter((b) => b.visible).length; }, loadMap, get MAP() { return MAP; }, me, remotes, set locked(v) { locked = v; }, set mouseDown(v) { mouseDown = v; }, get ammo() { return ammo; }, get phase() { return phase; }, get connected() { return connected; }, roster, save, spawnChud, chudSigns };
