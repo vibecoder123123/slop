@@ -1624,7 +1624,7 @@ function updateMe(dt) {
   me.hw = bossOn ? BOSS.HW : P.HALF * Math.min(1, mySize); me.h = crouching ? CROUCH_H * mySize : (mySize !== 1 ? P.H * mySize : 0); crouchK += ((crouching ? 1 : 0) - crouchK) * Math.min(1, dt * 12);
   sprinting = !!keys.ShiftLeft && fw > 0 && adsT < 0.3 && locked && !crouching;
   const adren = me.fl & 2 ? ITEMS.adrenaline.speed : 1;
-  const speed = (sprinting ? MOVE.SPRINT : MOVE.WALK) * w.speed * (tier ? tier.speed : 1) * adren * (1 - adsT * 0.3) * (crouching ? 0.45 : 1) * (mageOn && flying ? 1.5 : 1) * (bossOn ? (bossBeams.has(myId) ? 0.35 : 0.88) : 1);
+  const speed = (sprinting ? MOVE.SPRINT : MOVE.WALK) * w.speed * (tier ? tier.speed : 1) * adren * (1 - adsT * 0.3) * (crouching ? 0.45 : 1) * (mageOn && flying ? 1.5 : 1) * (bossOn ? (bossBeams.has(myId) ? 0.3 : 0.6) : 1);
   let wx = -Math.sin(me.yaw) * fw + Math.cos(me.yaw) * st;
   let wz = -Math.cos(me.yaw) * fw - Math.sin(me.yaw) * st;
   const l = Math.hypot(wx, wz); if (l > 1) { wx /= l; wz /= l; }
