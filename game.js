@@ -964,6 +964,19 @@ function updateBossFx(dt) {
   }
 }
 
+// private list of which modes are on, shown only on your own screen (press ` to show or hide). It names the modes, never the codes.
+let modeListEl = null, modeListTimer = 0;
+function modeListText() {
+  const on = [[secretOn, 'Secret melee'], [planeOn, 'Plane'], [digOn, 'Dig sword'], [mageOn, 'Mage'], [bossOn, 'Storm Golem'], [!!save.botOn, 'Bot disguise'], [elyOn, 'Elytra'], [chudOn, 'Giant sign gun']].filter((x) => x[0]).map((x) => '● ' + x[1]);
+  return on.length ? on.join('<br>') : 'No modes on';
+}
+function toggleModeList() {
+  if (!modeListEl) { modeListEl = document.createElement('div'); modeListEl.style.cssText = 'position:fixed;left:12px;bottom:130px;padding:8px 12px;background:rgba(10,15,25,.8);color:#cfe;font:600 13px system-ui,sans-serif;border-radius:8px;z-index:25;display:none;line-height:1.6'; document.body.appendChild(modeListEl); }
+  const show = modeListEl.style.display === 'none';
+  modeListEl.style.display = show ? 'block' : 'none'; clearInterval(modeListTimer);
+  if (show) { const up = () => { modeListEl.innerHTML = '<div style="opacity:.6;font-size:11px">ACTIVE (only you see this)</div>' + modeListText(); }; up(); modeListTimer = setInterval(up, 500); }
+}
+
 let planeOn = false, bombCd = 0, nukeCd = 0, planeSelf = null, planeBank = 0, nukeFlash = 0, planeHud = null;
 function setPlane(on) {
   planeOn = on; save.planeOn = on; persist();
@@ -1451,6 +1464,7 @@ document.addEventListener('keydown', (e) => {
   keys[e.code] = true;
   if (e.code === 'Tab') { e.preventDefault(); if (started) { $('scoreboard').classList.remove('hidden'); rosterShown = -1; refreshBoards(); } }
   if (e.code === 'KeyM') { notice(toggleMute() ? 'Muted' : 'Sound on'); }
+  if (e.code === 'Backquote') { e.preventDefault(); toggleModeList(); }
   if (!started) return;
   if (!me.alive) { if (!$('xhModal').classList.contains('hidden')) return; if ((e.code === 'Enter' || e.code === 'Space') && !e.repeat) { e.preventDefault(); deployNow(); } return; }
   if (!locked) return;
