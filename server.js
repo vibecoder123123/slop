@@ -688,7 +688,7 @@ function bossHurt(v, a, dmg) {
   if (!dead) return;
   v.hp = 0;
   kill(v, a, 'golem', false);
-  if (!a.bot) send(a, { t: 'reward', c: 1000, p: [['Last hit on the Storm Golem', 1000]] }); // whoever lands the final shot gets 1000 coins
+  { const rw = v.bvar === 'aw' ? 2000 : 1000; if (!a.bot) send(a, { t: 'reward', c: rw, p: [[v.bvar === 'aw' ? 'Last hit on the Awakened Golem' : 'Last hit on the Storm Golem', rw]] }); } // whoever lands the final shot gets 1000 coins
   broadcast({ t: 'bossdown', n: a.name });
   v.boss = false; v.awake = false; v.bvar = ''; v.size = 1; v.leapUntil = 0; v.beamUntil = 0;
   send(v, { t: 'unlocked', on: 0, boss: 1, auto: 1 });
