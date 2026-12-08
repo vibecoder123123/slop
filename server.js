@@ -208,7 +208,7 @@ function damage(v, a, dmg, hs, wid) {
   if (v.state !== 'alive' || t < v.protUntil) return;
   if (v.secret && (t < (v.airUntil || 0) || (v.fall || 0) > 1 || t < (v.landAt || 0) + 500)) return; // mace users are immune the whole time they are airborne (rising or falling, bots and players alike) and for a moment after landing
   if (v.ug) return; // underground = untouchable
-  if (a !== v && t < (v.infUntil || 0)) return; // infinity: nothing gets through
+  if (a !== v && t < (v.infUntil || 0) && !damage.pierce) return; // infinity: nothing gets through (except the golem's smite)
   if (a !== v && ally(a, v)) return; // no friendly fire
   if (v.plane && v.pfly && a !== v) { dmg = 9999; v.shield = 0; } // a plane dies to any single hit
   if (a.bot) dmg *= 0.6; // bots hit softer than players (shotguns especially were brutal at point blank)
@@ -795,7 +795,7 @@ function bossAct(me, m) {
         broadcast({ t: 'bfx', k: 'smite', x: r2(x), y: r2(gy), z: r2(z), d: 0.55 });
         later(550, () => {
           broadcast({ t: 'bfx', k: 'smitehit', x: r2(x), y: r2(gy), z: r2(z) });
-          for (const w of bossFoes(me)) { const d = Math.hypot(w.x - x, w.z - z); if (d < 4.2 && Math.abs(w.y - gy) < 6) { damage(w, me, 95 * (1 - d / 9), false, 'golem'); bossPush(w, { x, z }, 7, 8); } }
+          for (const w of bossFoes(me)) { const d = Math.hypot(w.x - x, w.z - z); if (d < 4.2 && Math.abs(w.y - gy) < 6) { { damage.pierce = true; damage(w, me, 95 * (1 - d / 9), false, 'golem'); damage.pierce = false; } bossPush(w, { x, z }, 7, 8); } }
         });
       }
     });
@@ -849,7 +849,7 @@ function bossAct(me, m) {
       broadcast({ t: 'bfx', k: 'smite', x: r2(x), y: r2(gy), z: r2(z), d: 0.9 });
       later(900, () => {
         broadcast({ t: 'bfx', k: 'smitehit', x: r2(x), y: r2(gy), z: r2(z) });
-        for (const w of bossFoes(me)) { const d = Math.hypot(w.x - x, w.z - z); if (d < 4 && Math.abs(w.y - gy) < 6) { damage(w, me, 120 * (1 - d / 8), false, 'golem'); bossPush(w, { x, z }, 8, 9); } }
+        for (const w of bossFoes(me)) { const d = Math.hypot(w.x - x, w.z - z); if (d < 4 && Math.abs(w.y - gy) < 6) { { damage.pierce = true; damage(w, me, 120 * (1 - d / 8), false, 'golem'); damage.pierce = false; } bossPush(w, { x, z }, 8, 9); } }
       });
     }
     if (!foes.length) me.bcd.smite = Date.now() + 500;
