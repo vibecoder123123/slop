@@ -853,7 +853,7 @@ function orbMesh(k) {
 }
 function doOrb(k) { if (!mageReady() || orbCd[k] > 0) return; orbCd[k] = 0.08; viewBasis(); send({ t: 'orb', k, d: [r3(_f.x), r3(_f.y), r3(_f.z)] }); sfx.firework && sfx.firework(); }
 function doInf() { if (!mageReady() || infCd > 0) return; infCd = 0.08; send({ t: 'inf' }); notice('♾️ Infinity: nothing touches you', '#6ec8ff'); }
-const mageReady = () => mageOn && me.alive && locked && phase === 'active' && stunT <= 0 && !me.pit;
+const mageReady = () => mageOn && me.alive && locked && phase === 'active' && stunT <= 0;
 function toggleFly() { if (!mageReady()) return; flying = !flying; if (flying) { me.vy = Math.max(me.vy, 4); me.onGround = false; } notice(flying ? '🕊️ Flight ON (Space up, Z/V down)' : 'Flight OFF', '#b36bff'); }
 function doBlink() { if (!mageReady() || blinkCd > 0) return; blinkCd = 0.08; viewBasis(); send({ t: 'blink', d: [r3(_f.x), r3(_f.y), r3(_f.z)] }); sfx.firework && sfx.firework(); }
 function doShock() { if (!mageReady() || shockCd > 0) return; shockCd = 0.08; send({ t: 'shock' }); }
@@ -886,7 +886,7 @@ function setBoss(on) {
   } else { mySize = Math.min(5, Math.max(0.05, Number(save.size) || 1)); bossLeap = 0; bossL = bossR = false; if (golemSelf) { scene.remove(golemSelf.group); golemSelf = null; } bossBeams.delete(myId); }
 }
 function doBoss(a) {
-  if (!bossOn || !me.alive || !locked || phase !== 'active' || stunT > 0 || me.pit || (bossCd[a] || 0) > 0) return;
+  if (!bossOn || !me.alive || !locked || phase !== 'active' || stunT > 0 || (bossCd[a] || 0) > 0) return;
   bossCd[a] = BOSS.CD[a]; send({ t: 'boss', a });
   if (a === 'leap') { me.vy = 19; me.vx = -Math.sin(me.yaw) * 13; me.vz = -Math.cos(me.yaw) * 13; me.onGround = false; kbT = 1.4; bossLeap = 0.001; }
 }

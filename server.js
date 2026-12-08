@@ -663,7 +663,7 @@ function botsThink(t, dt) {
 const bossTasks = [], bossWaves = [];
 const later = (ms, fn) => bossTasks.push({ at: Date.now() + ms, fn });
 const bossUp = (me) => me.boss && me.state === 'alive' && phase === 'active';
-const bossFoes = (me) => [...players.values()].filter((q) => q !== me && q.state === 'alive' && !q.ug && !q.pit && !ally(me, q));
+const bossFoes = (me) => [...players.values()].filter((q) => q !== me && q.state === 'alive' && !q.ug && !!q.pit === !!me.pit && !ally(me, q));
 function bossPush(q, me, f, up) { if (q.bot) return; const cx = q.x - me.x, cz = q.z - me.z, hl = Math.hypot(cx, cz) || 1; send(q, { t: 'kb', vx: (cx / hl) * f, vy: up, vz: (cz / hl) * f }); }
 function toggleBoss(me, set) {
   const on = typeof set === 'boolean' ? set : !me.boss;
@@ -698,7 +698,7 @@ function bossStomp(me) {
   }
 }
 function bossAct(me, m) {
-  if (!bossUp(me) || me.pit) return;
+  if (!bossUp(me)) return;
   const t = Date.now(); if (t < (me.stunUntil || 0)) return;
   const B = S.BOSS, a = String(m.a); me.bcd = me.bcd || {};
   if (a === 'land') { if (t < (me.leapUntil || 0)) { me.leapUntil = 0; bossStomp(me); } return; }
@@ -984,7 +984,7 @@ function tick() {
       }
       case 'melee': handleMelee(me, m); break;
       case 'blink': { // mage: teleport along your look direction (stops short of walls)
-        if (!me.mage || me.state !== 'alive' || phase !== 'active' || me.pit) break;
+        if (!me.mage || me.state !== 'alive' || phase !== 'active') break;
         const t = Date.now(); if (t < (me.blinkAt || 0) || t < (me.stunUntil || 0)) break;
         let d = (m.d || []).map(Number); if (d.length !== 3 || d.some((v) => !Number.isFinite(v))) break;
         const l = Math.hypot(d[0], d[1], d[2]) || 1; d = d.map((v) => v / l);
@@ -1002,7 +1002,7 @@ function tick() {
         break;
       }
       case 'shock': { // mage: pulse that damages and throws back everyone close
-        if (!me.mage || me.state !== 'alive' || phase !== 'active' || me.pit) break;
+        if (!me.mage || me.state !== 'alive' || phase !== 'active') break;
         const t = Date.now(); if (t < (me.shockAt || 0) || t < (me.stunUntil || 0)) break; me.shockAt = t + 80; me.protUntil = 0;
         const R = 9; broadcast({ t: 'shockfx', x: r2(me.x), y: r2(me.y), z: r2(me.z) });
         for (const q of players.values()) {
@@ -1022,7 +1022,7 @@ function tick() {
         break;
       }
       case 'orb': { // mage: b = pull orb, r = push orb, p = big purple orb
-        if (!me.mage || me.state !== 'alive' || phase !== 'active' || me.pit) break;
+        if (!me.mage || me.state !== 'alive' || phase !== 'active') break;
         const k = m.k === 'r' ? 'r' : m.k === 'p' ? 'p' : 'b', t = Date.now(); me.orbAt = me.orbAt || {};
         if (t < (me.orbAt[k] || 0) || t < (me.stunUntil || 0)) break;
         me.orbAt[k] = t + 80; me.protUntil = 0;
@@ -1032,7 +1032,7 @@ function tick() {
         break;
       }
       case 'domain': { // mage: a black dome that freezes every enemy caught inside for a few seconds
-        if (!me.mage || me.state !== 'alive' || phase !== 'active' || me.pit) break;
+        if (!me.mage || me.state !== 'alive' || phase !== 'active') break;
         const t = Date.now(); if (t < (me.domAt || 0) || t < (me.stunUntil || 0)) break; me.domAt = t + 80; grenades = grenades.filter((g) => !(g.dom && g.owner === me)); // a new domain replaces your old one me.protUntil = 0;
         grenades.push({ id: nextGid++, owner: me, dom: 1, x: me.x, y: me.y, z: me.z, fuse: 5.5, r: 13 });
         send(me, { t: 'domok', cd: 0.08 });
