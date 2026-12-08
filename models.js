@@ -245,10 +245,10 @@ export function makePlane(color = 0x5a7fa8) {
 // ------------------------------------------------------------------ the Storm Golem (raid boss): one connected armoured body, not loose shapes
 // Built about 1.9 units tall like a person; the game scales it up (x3). Every glowing part shares one material so the whole body can change colour as it gets hurt.
 export function makeGolem() {
-  const DARK = lambert(0x3d4c70), PLATE = lambert(0x6a80ae), TRIM = lambert(0xb4cbf0), UNDER = lambert(0x1a2030), IRON = lambert(0x7488ad);
+  const lm = (c) => new THREE.MeshLambertMaterial({ color: c }), DARK = lm(0x3d4c70), PLATE = lm(0x6a80ae), TRIM = lm(0xb4cbf0), UNDER = lm(0x1a2030), IRON = lm(0x7488ad); // own materials (the awakened form recolours them)
   const glowMat = new THREE.MeshBasicMaterial({ color: 0x45e8ff }), whiteMat = new THREE.MeshBasicMaterial({ color: 0xeafcff });
   const root = new THREE.Group(), inner = new THREE.Group(); inner.scale.setScalar(0.6); root.add(inner);
-  const G = { group: root, inner, glowMat, t: 0, ph: 0, pose: { alx: 0, arx: 0, alz: 0, arz: 0, tx: 0, ty: 0, hx: 0, iy: 0, lk: 0 } };
+  const G = { mats: { DARK, PLATE, TRIM, UNDER, IRON }, group: root, inner, glowMat, t: 0, ph: 0, pose: { alx: 0, arx: 0, alz: 0, arz: 0, tx: 0, ty: 0, hx: 0, iy: 0, lk: 0 } };
   const bx = (w, h, d, m, x, y, z, par) => { const o = box(w, h, d, m, x, y, z); (par || inner).add(o); return o; };
   // ---- legs: thigh, knee guard, shin with front plate and glow vent, wide foot
   const mkLeg = (sd) => {
@@ -337,14 +337,41 @@ function golemTarget(k, t) {
     const c = _ease(_cl(t / 0.22)), up = _ease(_cl((t - 0.22) / 0.2)); P.iy = -0.16 * c * (1 - up); P.lk = c * (1 - up); P.alx = P.arx = 0.9 * c * (1 - up) - 2.4 * up * _cl(1.4 - t);
   } else if (k === 'chain') {
     const u = _ease(_cl(t / 0.2)), d = _ease(_cl((t - 0.7) / 0.3)); P.arx = -1.5 * u * (1 - d); P.arz = 0.1; P.ty = -0.3 * u * (1 - d); P.alx = 0.3 * u * (1 - d);
+  } else if (k === 'smite') {
+    const u = _ease(_cl(t / 0.35)), d = _ease(_cl((t - 0.9) / 0.3)); P.alx = P.arx = -2.9 * u * (1 - d); P.hx = -0.45 * u * (1 - d); P.tx = -0.15 * u * (1 - d);
+  } else if (k === 'vortex') {
+    const u = _ease(_cl(t / 0.3)), d = _ease(_cl((t - 1.8) / 0.4)); P.alx = P.arx = -1.35 * u * (1 - d); P.alz = 0.8 * u * (1 - d); P.arz = -0.8 * u * (1 - d); P.tx = 0.2 * u * (1 - d) - 0.5 * _ease(_cl((t - 1.9) / 0.15)) * (1 - d); P.iy = -0.1 * u * (1 - d);
+  } else if (k === 'nova') {
+    const u = _ease(_cl(t / 0.65)), b = _ease(_cl((t - 0.7) / 0.12)), d = _ease(_cl((t - 1.1) / 0.5)); P.iy = -0.22 * u * (1 - b); P.alx = P.arx = 0.5 * u * (1 - b); P.alz = -1.55 * b * (1 - d); P.arz = 1.55 * b * (1 - d); P.tx = (0.3 * u * (1 - b) - 0.2 * b) * (1 - d); P.hx = -0.4 * b * (1 - d);
+  } else if (k === 'storm') {
+    const u = _ease(_cl(t / 0.5)), d = _ease(_cl((t - 4.8) / 0.5)); P.alx = P.arx = (-2.9 + Math.sin(t * 25) * 0.07) * u * (1 - d); P.alz = -0.5 * u * (1 - d); P.arz = 0.5 * u * (1 - d); P.hx = -0.6 * u * (1 - d);
+  } else if (k === 'lance') {
+    const u = _ease(_cl(t / 0.6)), d = _ease(_cl((t - 4.2) / 0.5)); P.alz = -1.5 * u * (1 - d); P.arz = 1.5 * u * (1 - d); P.hx = -0.3 * u * (1 - d); P.ty = t > 0.9 ? Math.sin((t - 0.9) * 2.2) * 1.4 * (1 - d) : 0;
+  } else if (k === 'quake') {
+    const u = _ease(_cl(t / 0.5)), v = _ease(_cl((t - 0.5) / 0.14)), d = _ease(_cl((t - 0.8) / 0.5)); P.alx = P.arx = (-3.0 * u + 3.5 * v) * (1 - d); P.tx = (-0.35 * u + 0.8 * v) * (1 - d); P.iy = -0.18 * v * (1 - d); P.hx = -0.3 * u * (1 - v);
+  } else if (k === 'rend') {
+    const u = _ease(_cl(t / 0.3)), d = _ease(_cl((t - 0.9) / 0.4)); P.iy = -0.2 * u * (1 - d); P.lk = u * (1 - d); P.alx = P.arx = (0.8 * u - 2.2 * _ease(_cl((t - 0.3) / 0.15))) * (1 - d); P.tx = -0.2 * _ease(_cl((t - 0.4) / 0.1)) * (1 - d) + 0.4 * _ease(_cl((t - 0.45) / 0.12)) * (1 - d);
+  } else if (k === 'awaken') {
+    const u = _ease(_cl(t / 0.6)), d = _ease(_cl((t - 2.6) / 0.6)); P.alz = -1.25 * u * (1 - d); P.arz = 1.25 * u * (1 - d); P.alx = P.arx = 0.5 * u * (1 - d); P.hx = -0.7 * u * (1 - d); P.tx = -0.3 * u * (1 - d); P.iy = Math.sin(t * 30) * 0.015 * (1 - d);
   } else if (k === 'shield') {
     const u = _ease(_cl(t / 0.3)), d = _ease(_cl((t - 3.9) / 0.5)); P.alx = P.arx = -1.25 * u * (1 - d); P.alz = 0.7 * u * (1 - d); P.arz = -0.7 * u * (1 - d); P.tx = 0.12 * u * (1 - d);
   }
   return P;
 }
 // advance the golem's animation. v = ground speed, anim = {k,t0} or null, hpf = 0..1 health left, shield = bool, now = seconds
-export function animateGolem(G, dt, now, v, anim, hpf, shield) {
+function golemAwaken(G, on) { // awakened: the same golem, but brighter and ringed by a few floating blocks
+  G.awake = on;
+  if (on && !G.aw) {
+    const aw = new THREE.Group(); G.aw = aw; G.group.add(aw);
+    const orb = new THREE.Group(); orb.position.y = 1.2; aw.add(orb); G.orbit = orb;
+    for (let i = 0; i < 8; i++) { const a = i / 8 * Math.PI * 2, c = box(0.22, 0.22, 0.22, i % 2 ? G.glowMat : new THREE.MeshBasicMaterial({ color: 0xeafcff }), Math.cos(a) * 1.75, Math.sin(a * 2) * 0.45, Math.sin(a) * 1.75); orb.add(c); }
+  }
+  if (G.aw) G.aw.visible = on;
+}
+export function animateGolem(G, dt, now, v, anim, hpf, shield, awake) {
   G.t += dt; G.ph += v * dt * 0.62;
+  if (!!awake !== !!G.awake) golemAwaken(G, !!awake);
+  if (G.aw && G.awake) { G.orbit.rotation.y += dt * 1.8; G.orbit.children.forEach((c, k) => { c.rotation.x += dt * 2; c.rotation.y += dt * 3; }); }
   const walk = Math.min(1, v / 4), sw = Math.sin(G.ph) * 0.6 * walk;
   const T = anim ? golemTarget(anim.k, now - anim.t0) : golemTarget('', 0), P = G.pose, kk = Math.min(1, dt * 14);
   for (const key in T) P[key] += (T[key] - P[key]) * kk;
@@ -360,7 +387,7 @@ export function animateGolem(G, dt, now, v, anim, hpf, shield) {
   const charge = anim && anim.k === 'beam' && now - anim.t0 < 0.9 ? (now - anim.t0) / 0.9 : 0, firing = anim && anim.k === 'beam' && now - anim.t0 >= 0.8 && now - anim.t0 < 2.4;
   const pulse = 1 + Math.sin(G.t * 4) * 0.09 + (1 - hpf) * 0.25 + charge * 1.2 + (firing ? 0.9 : 0);
   G.core.scale.setScalar(pulse); G.coreHalo.scale.setScalar(pulse * (1 + Math.sin(G.t * 7) * 0.12)); G.core.rotation.y += dt * 2; G.core.rotation.x += dt * 1.2; G.ring.rotation.z += dt * (1.5 + (1 - hpf) * 3);
-  G.glowMat.color.setHSL(0.52 + (1 - hpf) * 0.3, 1, 0.58); // cyan when healthy, shifting to violet as it gets angrier
+  if (G.awake) G.glowMat.color.setHSL(0.52 + (1 - hpf) * 0.3 + Math.sin(G.t * 3) * 0.03, 1, 0.68); else G.glowMat.color.setHSL(0.52 + (1 - hpf) * 0.3, 1, 0.58); // cyan when healthy, shifting to violet as it gets angrier
   G.shield.visible = !!shield; if (shield) { G.shield.rotation.y += dt * 0.6; G.shield.scale.set(1.9 + Math.sin(G.t * 9) * 0.03, 1.7, 1.9); }
   for (const sp of G.sparks) { if (Math.random() < dt * 14) { sp.visible = !sp.visible; sp.position.set((Math.random() - 0.5) * 0.7, -0.2 - Math.random() * 1.3, (Math.random() - 0.5) * 0.7); sp.rotation.set(Math.random() * 3, 0, Math.random() * 3); } }
 }

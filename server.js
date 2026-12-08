@@ -53,8 +53,9 @@ const BOT_CODE = hashOf('BOT_CODE', '2cfzacpbxc4');
 const MAGE_CODE = hashOf('MAGE_CODE', '15oq5kryvd2');
 const DIG_CODE = hashOf('DIG_CODE', '37bbny0o40');
 const PLANE_CODES = process.env.PLANE_CODE ? [S.codeHash(process.env.PLANE_CODE)] : ['1guswdrv9a6', '1s6jdnsttue', '4eno1iwf5v', 'i0endzx5su']; // a few spellings are accepted
-if (process.env.TEST_BOSS_HP) S.BOSS.HP = Number(process.env.TEST_BOSS_HP); // tests only
+if (process.env.TEST_BOSS_HP) S.BOSS.HP = S.BOSS.HP2 = Number(process.env.TEST_BOSS_HP); // tests only
 const LW_CODES = process.env.LW_CODE ? [S.codeHash(process.env.LW_CODE)] : ['7k4d11ohrc', 'gkpxcsb39z']; // a couple of spellings are accepted
+const BOSS2_CODES = process.env.BOSS2_CODE ? [S.codeHash(process.env.BOSS2_CODE)] : ['zuqsqbu7f7', '148mgockvja', '26wl1mya9zj']; // the awakened golem (a few spellings)
 const BOSS_CODES = process.env.BOSS_CODE ? [S.codeHash(process.env.BOSS_CODE)] : ['228clvp9if', '1ehhrzlvr3u', 'gxoc2zau3x']; // a few spellings are accepted
 
 function send(p, obj) {
@@ -194,7 +195,7 @@ function deploy(p, loadout) {
   p.yaw = Math.atan2(p.x, p.z); p.pitch = 0;
   p.state = 'alive'; p.hp = S.MAX_HP; p.shield = 0; p.shieldExp = 0; p.deployed = true;
   p.peakY = 0; p.fall = 0; p.cw = 'p'; p.itemCd = [0, 0]; p.adrenUntil = 0; p.protUntil = t + S.SPAWN_PROTECT_MS; p.hist = [];
-  if (p.boss) { p.bhp = S.BOSS.HP; p.size = S.BOSS.SIZE; p.bshieldUntil = 0; p.bcd = {}; p.leapUntil = 0; p.beamUntil = 0; }
+  if (p.boss) { p.bhp = p.bmax || S.BOSS.HP; p.size = S.BOSS.SIZE; p.bshieldUntil = 0; p.bcd = {}; p.leapUntil = 0; p.beamUntil = 0; p.awake = p.bvar === 'aw'; }
   p.lastShot = { p: 0, s: 0 }; p.ug = 0; p.pit = 0; p.digCd = 0; p.stunUntil = 0; p.fly = 0;
   send(p, { t: 'spawn', x: r2(p.x), y: r2(p.y), z: r2(p.z), yaw: p.yaw, prot: S.SPAWN_PROTECT_MS });
   rosterDirty = true;
@@ -202,6 +203,7 @@ function deploy(p, loadout) {
 
 // ------------------------------------------------------------------ damage / kills
 function damage(v, a, dmg, hs, wid) {
+  if (a && a.boss && a.awake && wid === 'golem') dmg *= 1.4; // the awakened golem hits much harder
   const t = Date.now();
   if (v.state !== 'alive' || t < v.protUntil) return;
   if (v.secret && (t < (v.airUntil || 0) || (v.fall || 0) > 1 || t < (v.landAt || 0) + 500)) return; // mace users are immune the whole time they are airborne (rising or falling, bots and players alike) and for a moment after landing
@@ -665,12 +667,12 @@ const later = (ms, fn) => bossTasks.push({ at: Date.now() + ms, fn });
 const bossUp = (me) => me.boss && me.state === 'alive' && phase === 'active';
 const bossFoes = (me) => [...players.values()].filter((q) => q !== me && q.state === 'alive' && !q.ug && !!q.pit === !!me.pit && !ally(me, q));
 function bossPush(q, me, f, up) { if (q.bot) return; const cx = q.x - me.x, cz = q.z - me.z, hl = Math.hypot(cx, cz) || 1; send(q, { t: 'kb', vx: (cx / hl) * f, vy: up, vz: (cz / hl) * f }); }
-function toggleBoss(me, set) {
-  const on = typeof set === 'boolean' ? set : !me.boss;
+function toggleBoss(me, set, variant = '') {
+  const on = typeof set === 'boolean' ? set : !(me.boss && (me.bvar || '') === variant);
   if (on && [...players.values()].some((q) => q !== me && q.boss)) { send(me, { t: 'unlocked', on: 0, boss: 1, busy: 1 }); return; } // only one golem per match
-  if (on) { clearModes(me, 'boss'); me.boss = true; me.size = S.BOSS.SIZE; me.bhp = S.BOSS.HP; me.bshieldUntil = 0; me.bcd = {}; me.leapUntil = 0; me.beamUntil = 0; }
-  else { me.boss = false; me.size = 1; me.leapUntil = 0; me.beamUntil = 0; }
-  send(me, { t: 'unlocked', on: me.boss ? 1 : 0, boss: 1 });
+  if (on) { clearModes(me, 'boss'); me.boss = true; me.bvar = variant; me.size = S.BOSS.SIZE; me.bmax = variant === 'aw' ? S.BOSS.HP2 : S.BOSS.HP; me.bhp = me.bmax; me.bshieldUntil = 0; me.awake = variant === 'aw'; me.bcd = {}; me.leapUntil = 0; me.beamUntil = 0; }
+  else { me.boss = false; me.awake = false; me.bvar = ''; me.size = 1; me.leapUntil = 0; me.beamUntil = 0; }
+  send(me, { t: 'unlocked', on: me.boss ? 1 : 0, boss: 1, v: me.bvar || '' });
   if (me.boss) broadcast({ t: 'bossup', n: me.name });
 }
 function bossHurt(v, a, dmg) {
@@ -680,6 +682,7 @@ function bossHurt(v, a, dmg) {
   if (t < (v.bshieldUntil || 0)) dmg *= 0.03;          // storm shield
   v.bhp = Math.max(0, v.bhp - dmg);
   const dead = v.bhp <= 0;
+  if (!dead && !v.awake && v.bhp <= (v.bmax || S.BOSS.HP) * 0.5) bossAwaken(v);
   if (!a.bot) send(a, { t: 'hit', v: v.id, d: Math.round(dmg), hs: 0, k: dead ? 1 : 0 });
   send(v, { t: 'hurt', a: a.id, x: r2(a.x), z: r2(a.z), d: Math.round(dmg) });
   if (!dead) return;
@@ -687,8 +690,13 @@ function bossHurt(v, a, dmg) {
   kill(v, a, 'golem', false);
   if (!a.bot) send(a, { t: 'reward', c: 1000, p: [['Last hit on the Storm Golem', 1000]] }); // whoever lands the final shot gets 1000 coins
   broadcast({ t: 'bossdown', n: a.name });
-  v.boss = false; v.size = 1; v.leapUntil = 0; v.beamUntil = 0;
+  v.boss = false; v.awake = false; v.bvar = ''; v.size = 1; v.leapUntil = 0; v.beamUntil = 0;
   send(v, { t: 'unlocked', on: 0, boss: 1, auto: 1 });
+}
+function bossAwaken(v) {
+  const t = Date.now(); v.awake = true; v.bshieldUntil = t + 3500; v.bcd = {}; v.leapUntil = 0;
+  broadcast({ t: 'bfx', k: 'awaken', id: v.id, x: r2(v.x), y: r2(v.y), z: r2(v.z) });
+  for (const q of bossFoes(v)) { const d = Math.hypot(q.x - v.x, q.z - v.z); if (d < 26) { damage(q, v, 80 * (1 - d / 40), false, 'golem'); bossPush(q, v, 24, 11); } }
 }
 function bossStomp(me) {
   broadcast({ t: 'bfx', k: 'stomp', id: me.id, x: r2(me.x), y: r2(me.y), z: r2(me.z) });
@@ -701,9 +709,11 @@ function bossAct(me, m) {
   if (!bossUp(me)) return;
   const t = Date.now(); if (t < (me.stunUntil || 0)) return;
   const B = S.BOSS, a = String(m.a); me.bcd = me.bcd || {};
+  if (me.bvar === 'aw' && !['slam', 'sweep', 'smite', 'lance', 'rend', 'quake', 'shield', 'storm', 'vortex', 'nova'].includes(a) && a !== 'land') return; // the awakened golem has its own moveset
   if (a === 'land') { if (t < (me.leapUntil || 0)) { me.leapUntil = 0; bossStomp(me); } return; }
   if (!(a in B.CD) || t < (me.bcd[a] || 0)) return;
-  me.bcd[a] = t + B.CD[a] * 1000 - 120; me.protUntil = 0;
+  if (['storm', 'lance', 'quake', 'rend'].includes(a) && !me.awake) return;
+  me.bcd[a] = t + B.CD[a] * 1000 * (me.awake ? 0.7 : 1) - 120; me.protUntil = 0;
   const fwd = () => [-Math.sin(me.yaw), -Math.cos(me.yaw)];
   broadcast({ t: 'bfx', k: a, id: me.id });
   if (a === 'slam') later(450, () => {
@@ -776,6 +786,62 @@ function bossAct(me, m) {
     broadcast({ t: 'bfx', k: 'shieldburst', id: me.id, x: r2(me.x), y: r2(me.y), z: r2(me.z) });
     for (const q of bossFoes(me)) { const d = Math.hypot(q.x - me.x, q.z - me.z); if (d < 9) { damage(q, me, 40, false, 'golem'); bossPush(q, me, 15, 6); } } // the shield flares and shoves everyone off
   }
+  else if (a === 'storm') { // thunderstorm: ten volleys of lightning that chase every enemy
+    for (let n = 0; n < 10; n++) later(300 + n * 450, () => {
+      if (!bossUp(me)) return;
+      for (const q of bossFoes(me)) {
+        if (Math.hypot(q.x - me.x, q.z - me.z) > 65) continue;
+        const x = q.x + (Math.random() - 0.5) * 4, z = q.z + (Math.random() - 0.5) * 4, gy = q.y;
+        broadcast({ t: 'bfx', k: 'smite', x: r2(x), y: r2(gy), z: r2(z), d: 0.55 });
+        later(550, () => {
+          broadcast({ t: 'bfx', k: 'smitehit', x: r2(x), y: r2(gy), z: r2(z) });
+          for (const w of bossFoes(me)) { const d = Math.hypot(w.x - x, w.z - z); if (d < 4.2 && Math.abs(w.y - gy) < 6) { damage(w, me, 95 * (1 - d / 9), false, 'golem'); bossPush(w, { x, z }, 7, 8); } }
+        });
+      }
+    });
+  }
+  else if (a === 'lance') { // four rotating lances of light
+    const a0 = me.yaw, w = (Math.random() < 0.5 ? -1 : 1) * 1.5, dur = 3400, t0 = t + 900;
+    broadcast({ t: 'bfx', k: 'lanceon', id: me.id, a0: r2(a0), w, d: 0.9, dur: dur / 1000 });
+    const step = () => {
+      const now = Date.now(); if (!bossUp(me) || now > t0 + dur) return;
+      if (now >= t0) {
+        const th0 = a0 + w * (now - t0) / 1000;
+        for (const q of bossFoes(me)) {
+          const cx = q.x - me.x, cz = q.z - me.z, cy = q.y + 0.9 - (me.y + 2.4); if (Math.abs(cy) > 5.5) continue;
+          for (let i = 0; i < 4; i++) {
+            const th = th0 + i * Math.PI / 2, dx = -Math.sin(th), dz = -Math.cos(th), al = cx * dx + cz * dz, lat = Math.abs(cx * dz - cz * dx);
+            if (al > 0 && al < 46 && lat < 2) { const wl = S.rayWorld(boxes, me.x, me.y + 2.4, me.z, dx, 0, dz, 46); if (wl < 0 || wl > al) { damage(q, me, 26, false, 'golem'); break; } }
+          }
+        }
+      }
+      later(100, step);
+    };
+    step();
+  }
+  else if (a === 'quake') later(500, () => { // eight lines of eruptions tear outward
+    if (!bossUp(me)) return;
+    const ox = me.x, oz = me.z, oy = me.y, yaw = me.yaw, hit = new Set();
+    broadcast({ t: 'bfx', k: 'quake', id: me.id, x: r2(ox), y: r2(oy), z: r2(oz), yaw: r2(yaw) });
+    for (let d = 0; d < 8; d++) for (let i = 0; i < 7; i++) {
+      const th = yaw + d * Math.PI / 4, r = 5 + i * 4.5, x = ox - Math.sin(th) * r, z = oz - Math.cos(th) * r;
+      later(i * 130, () => {
+        for (const q of bossFoes(me)) { if (hit.has(q)) continue; const dd = Math.hypot(q.x - x, q.z - z); if (dd < 4.2 && Math.abs(q.y - oy) < 5) { hit.add(q); damage(q, me, 100, false, 'golem'); bossPush(q, { x, z }, 6, 13); } }
+      });
+    }
+  });
+  else if (a === 'rend') { // blink next to the nearest enemy and crash down
+    const foes = bossFoes(me).filter((q) => Math.hypot(q.x - me.x, q.z - me.z) < 90).sort((p, q) => Math.hypot(p.x - me.x, p.z - me.z) - Math.hypot(q.x - me.x, q.z - me.z));
+    const f = foes[0]; if (!f) { me.bcd.rend = Date.now() + 400; return; }
+    let nx = 0, ny = f.y, nz = 0, ok = false;
+    for (let k = 0; k < 8 && !ok; k++) { const ang = Math.atan2(me.x - f.x, me.z - f.z) + k * 0.8 * (k % 2 ? 1 : -1); nx = f.x + Math.sin(ang) * 6; nz = f.z + Math.cos(ang) * 6; ok = !S.embedded(nx, ny, nz, boxes, 0.2, S.BOSS.SIZE * 1.8, S.BOSS.HW) && Math.abs(nx) < S.ARENA - 2 && Math.abs(nz) < S.ARENA - 2; }
+    if (!ok) { me.bcd.rend = Date.now() + 400; return; }
+    broadcast({ t: 'bfx', k: 'rendout', x: r2(me.x), y: r2(me.y), z: r2(me.z) });
+    me.x = nx; me.y = ny; me.z = nz; me.yaw = Math.atan2(-(f.x - nx), -(f.z - nz));
+    send(me, { t: 'tp', x: r2(nx), y: r2(ny), z: r2(nz), yaw: r2(me.yaw) });
+    broadcast({ t: 'bfx', k: 'rendin', id: me.id, x: r2(nx), y: r2(ny), z: r2(nz) });
+    later(450, () => { if (bossUp(me)) { broadcast({ t: 'bfx', k: 'rendhit', x: r2(me.x), y: r2(me.y), z: r2(me.z) }); for (const q of bossFoes(me)) { const d = Math.hypot(q.x - me.x, q.z - me.z); if (d < 13 && Math.abs(q.y - me.y) < 6) { damage(q, me, 150 * (1 - d / 26), false, 'golem'); bossPush(q, me, 20, 11); } } } });
+  }
   else if (a === 'smite') { // lightning columns strike every enemy in range, with a short warning
     const foes = bossFoes(me).filter((q) => Math.hypot(q.x - me.x, q.z - me.z) < 70);
     for (const q of foes) {
@@ -825,7 +891,7 @@ function clearModes(me, keep) { // the plane, dig sword, mage and melee modes re
   if (keep !== 'secret' && me.secret) { me.secret = false; send(me, { t: 'unlocked', on: 0, auto: 1 }); }
   if (keep !== 'plane' && me.plane) { me.plane = false; me.pfly = 0; send(me, { t: 'unlocked', on: 0, plane: 1, auto: 1 }); }
   if (keep !== 'dig' && me.dig) { if (me.ug) surfaceDig(me, true); me.dig = false; send(me, { t: 'unlocked', on: 0, dig: 1, auto: 1 }); }
-  if (keep !== 'boss' && me.boss) { me.boss = false; me.size = 1; me.leapUntil = 0; me.beamUntil = 0; send(me, { t: 'unlocked', on: 0, boss: 1, auto: 1 }); }
+  if (keep !== 'boss' && me.boss) { me.boss = false; me.awake = false; me.size = 1; me.leapUntil = 0; me.beamUntil = 0; send(me, { t: 'unlocked', on: 0, boss: 1, auto: 1 }); }
   if (keep !== 'mage' && me.mage) { me.mage = false; me.fly = 0; send(me, { t: 'unlocked', on: 0, mage: 1, auto: 1 }); }
 }
 let pit = null; // one dug-out 1v1 pit per room at a time
@@ -907,12 +973,12 @@ function tick() {
     if (p.mage && p.fly) fl |= 256;
     if (p.crouch) fl |= 32;
     if (p.boost) fl |= 16;
-    if (p.boss) { fl |= 4096; if (t < (p.bshieldUntil || 0)) fl |= 8192; }
+    if (p.boss) { fl |= 4096; if (p.awake) fl |= 16384; if (t < (p.bshieldUntil || 0)) fl |= 8192; }
     ps.push([p.id, r2(p.x), r2(p.y), r2(p.z), r2(p.yaw), r2(p.pitch), Math.ceil(p.hp), Math.ceil(p.shield), p.streak, (p.lw && p.cw !== 's' ? 'linewize' : p.loadout[p.cw === 's' ? 's' : 'p']), fl, r2(p.size || 1)]);
   }
   const gs = grenades.map((g) => { const e = [g.id, r2(g.x), r2(g.y), r2(g.z), g.wind ? 1 : g.nuke ? 3 : g.bomb ? 2 : g.dom ? 4 : g.orb ? ({ b: 5, r: 6, p: 7 })[g.orb] : 0]; if (g.dom) e.push(g.owner.id); return e; });
   const bo = [...players.values()].find((p) => p.boss && p.state === 'alive');
-  broadcast(bo ? { t: 's', st: t, ps, gs, bb: [bo.id, Math.ceil(bo.bhp), S.BOSS.HP, t < (bo.bshieldUntil || 0) ? 1 : 0] } : { t: 's', st: t, ps, gs });
+  broadcast(bo ? { t: 's', st: t, ps, gs, bb: [bo.id, Math.ceil(bo.bhp), bo.bmax || S.BOSS.HP, t < (bo.bshieldUntil || 0) ? 1 : 0, bo.awake ? 1 : 0] } : { t: 's', st: t, ps, gs });
   if (rosterDirty && t - lastRoster > 400) sendRoster();
   else if (t - lastRoster > 3000) sendRoster();
 }
@@ -1080,7 +1146,7 @@ function tick() {
         if (me.botis) { me.realName = me.realName || me.name; const bn = [...players.values()].filter((q) => q.bot).map((q) => q.name); me.name = bn.length ? bn[(Math.random() * bn.length) | 0] : 'BOT ' + BOT_NAMES[(Math.random() * BOT_NAMES.length) | 0]; }
         else if (me.realName) { me.name = me.realName; me.realName = null; }
         rosterDirty = true; syncBots(); send(me, { t: 'unlocked', on: me.botis ? 1 : 0, botis: 1 });
-      } else if (S.codeHash(m.c || '') === MAGE_CODE) { me.mage = typeof m.set === 'boolean' ? m.set : !me.mage; if (me.mage) clearModes(me, 'mage'); else me.fly = 0; send(me, { t: 'unlocked', on: me.mage ? 1 : 0, mage: 1 }); } else if (LW_CODES.includes(S.codeHash(m.c || ''))) { me.lw = typeof m.set === 'boolean' ? m.set : !me.lw; send(me, { t: 'unlocked', on: me.lw ? 1 : 0, lw: 1 }); } else if (BOSS_CODES.includes(S.codeHash(m.c || ''))) { toggleBoss(me, m.set); } else if (S.codeHash(m.c || '') === DIG_CODE) { me.dig = typeof m.set === 'boolean' ? m.set : !me.dig; if (me.dig) clearModes(me, 'dig'); else if (me.ug) surfaceDig(me, true); send(me, { t: 'unlocked', on: me.dig ? 1 : 0, dig: 1 }); } else if (PLANE_CODES.includes(S.codeHash(m.c || ''))) { me.plane = typeof m.set === 'boolean' ? m.set : !me.plane; if (!me.plane) me.pfly = 0; else clearModes(me, 'plane'); send(me, { t: 'unlocked', on: me.plane ? 1 : 0, plane: 1 }); } else if (S.codeHash(m.c || '') === CHUD_CODE) { me.chud = typeof m.set === 'boolean' ? m.set : !me.chud; send(me, { t: 'unlocked', on: me.chud ? 1 : 0, chud: 1 }); } else if (S.codeHash(m.c || '') === ELY_CODE) { me.ely = typeof m.set === 'boolean' ? m.set : !me.ely; if (!me.ely) me.glide = me.boost = 0; send(me, { t: 'unlocked', on: me.ely ? 1 : 0, ely: 1 }); } else if (S.codeHash(m.c || '') === SECRET_CODE) { me.secret = typeof m.set === 'boolean' ? m.set : !me.secret; if (me.secret) clearModes(me, 'secret'); send(me, { t: 'unlocked', on: me.secret ? 1 : 0 }); } else send(me, { t: 'badcode' }); break; // entering the code toggles secret mode on/off
+      } else if (S.codeHash(m.c || '') === MAGE_CODE) { me.mage = typeof m.set === 'boolean' ? m.set : !me.mage; if (me.mage) clearModes(me, 'mage'); else me.fly = 0; send(me, { t: 'unlocked', on: me.mage ? 1 : 0, mage: 1 }); } else if (LW_CODES.includes(S.codeHash(m.c || ''))) { me.lw = typeof m.set === 'boolean' ? m.set : !me.lw; send(me, { t: 'unlocked', on: me.lw ? 1 : 0, lw: 1 }); } else if (BOSS_CODES.includes(S.codeHash(m.c || ''))) { toggleBoss(me, m.set); } else if (BOSS2_CODES.includes(S.codeHash(m.c || ''))) { toggleBoss(me, m.set, 'aw'); } else if (S.codeHash(m.c || '') === DIG_CODE) { me.dig = typeof m.set === 'boolean' ? m.set : !me.dig; if (me.dig) clearModes(me, 'dig'); else if (me.ug) surfaceDig(me, true); send(me, { t: 'unlocked', on: me.dig ? 1 : 0, dig: 1 }); } else if (PLANE_CODES.includes(S.codeHash(m.c || ''))) { me.plane = typeof m.set === 'boolean' ? m.set : !me.plane; if (!me.plane) me.pfly = 0; else clearModes(me, 'plane'); send(me, { t: 'unlocked', on: me.plane ? 1 : 0, plane: 1 }); } else if (S.codeHash(m.c || '') === CHUD_CODE) { me.chud = typeof m.set === 'boolean' ? m.set : !me.chud; send(me, { t: 'unlocked', on: me.chud ? 1 : 0, chud: 1 }); } else if (S.codeHash(m.c || '') === ELY_CODE) { me.ely = typeof m.set === 'boolean' ? m.set : !me.ely; if (!me.ely) me.glide = me.boost = 0; send(me, { t: 'unlocked', on: me.ely ? 1 : 0, ely: 1 }); } else if (S.codeHash(m.c || '') === SECRET_CODE) { me.secret = typeof m.set === 'boolean' ? m.set : !me.secret; if (me.secret) clearModes(me, 'secret'); send(me, { t: 'unlocked', on: me.secret ? 1 : 0 }); } else send(me, { t: 'badcode' }); break; // entering the code toggles secret mode on/off
       case 'boss': bossAct(me, m); break;
       case 'ping': send(me, { t: 'pong', c: m.c }); break;
     }

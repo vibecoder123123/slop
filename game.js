@@ -237,7 +237,7 @@ function updateRemotes(dt) {
     { const isB = !!(e.fl & 4096); e.model.setBoss(isB);
       if (isB) {
         const gl = e.model.golem, hb = bossInfo.id === e.id ? bossInfo.hp / bossInfo.max : 1;
-        animateGolem(gl, dt, time, v, e.banim || null, hb, !!(e.fl & 8192));
+        animateGolem(gl, dt, time, v, e.banim || null, hb, !!(e.fl & 8192), !!(e.fl & 16384));
         const sp = Math.sin(gl.ph);
         if (e.lastSp !== undefined && Math.sign(sp) !== Math.sign(e.lastSp) && v > 2) { const dd = Math.hypot(s.x - me.x, s.z - me.z); if (dd < 45) { shake = Math.max(shake, 0.22 * (1 - dd / 45)); if (dd < 30) sfx.step(); } }
         e.lastSp = sp;
@@ -432,7 +432,7 @@ function onMsg(m) {
       me.x = m.x; me.y = m.y; me.z = m.z; me.vx = me.vy = me.vz = 0; me.pit = !!m.on; ug = false; me.onGround = false;
       if (m.on) { showBanner(m.owner ? 'PIT DUEL' : 'DRAGGED INTO THE PIT', m.owner ? 'finish them' : 'fight or die'); sfx.boom && sfx.boom(); } else notice('Back on the surface', '#7CFC9A');
       break;
-    case 'tp': me.x = m.x; me.y = m.y; me.z = m.z; me.vx = me.vy = me.vz = 0; break;
+    case 'tp': if (m.yaw !== undefined) me.yaw = m.yaw; me.x = m.x; me.y = m.y; me.z = m.z; me.vx = me.vy = me.vz = 0; break;
     case 'spawn': onSpawn(m); break;
     case 'died': onDied(m); break;
     case 'hit': onHit(m); break;
@@ -468,11 +468,11 @@ function onMsg(m) {
       }
       if (m.boss) {
         if (m.busy) { notice('⚡ Someone is already the Storm Golem', '#ffd23f'); if (pendingCode) { pendingCode = ''; $('codeMsg').textContent = '⚡ Another player is already the boss'; } break; }
-        setBoss(!!m.on);
+        setBoss(!!m.on, m.v);
         if (pendingCode) {
           if (m.on) save.bossCode = pendingCode; persist(); pendingCode = '';
-          notice(m.on ? '⚡ STORM GOLEM: LMB slam · RMB sweep · Q meteors · E beam · R leap · C chain · F shield · X smite · G vortex · Z nova' : '⚡ Storm Golem OFF', m.on ? '#45e8ff' : '#ffd23f');
-          $('codeMsg').textContent = m.on ? '✅ STORM GOLEM ON: LMB slam · RMB sweep · Q meteors · E beam · R leap · C chain · F shield · X smite · G vortex · Z nova (enter code again to switch off)' : '⚡ Storm Golem OFF (enter code again to switch on)';
+          notice(m.on ? (bossVar === 'aw' ? '☄ AWAKENED GOLEM: LMB slam · RMB sweep · Q smite · E lances · R rend · C quake · F shield · X storm · G vortex · Z nova' : '⚡ STORM GOLEM: LMB slam · RMB sweep · Q meteors · E beam · R leap · C chain · F shield · X smite · G vortex · Z nova') : '⚡ Storm Golem OFF', m.on ? '#45e8ff' : '#ffd23f');
+          $('codeMsg').textContent = m.on ? (bossVar === 'aw' ? '✅ AWAKENED GOLEM ON: LMB slam · RMB sweep · Q smite · E lances · R rend · C quake · F shield · X storm · G vortex · Z nova (enter code again to switch off)' : '✅ STORM GOLEM ON: LMB slam · RMB sweep · Q meteors · E beam · R leap · C chain · F shield · X smite · G vortex · Z nova (enter code again to switch off)') : '⚡ Storm Golem OFF (enter code again to switch on)';
         } break;
       }
       if (m.mage) {
@@ -554,7 +554,7 @@ function onSnapshot(m) {
     e.hp = a[6]; e.sh = a[7]; e.streak = a[8]; e.wid = a[9]; e.fl = a[10]; e.size = a[11] || 1;
   }
   for (const id of [...remotes.keys()]) if (!seen.has(id)) removeRemote(id, true);
-  if (m.bb) { bossInfo.on = true; bossInfo.id = m.bb[0]; bossInfo.hp = m.bb[1]; bossInfo.max = m.bb[2]; bossInfo.sh = m.bb[3]; } else bossInfo.on = false;
+  if (m.bb) { bossInfo.on = true; bossInfo.id = m.bb[0]; bossInfo.hp = m.bb[1]; bossInfo.max = m.bb[2]; bossInfo.sh = m.bb[3]; bossInfo.aw = m.bb[4] | 0; } else bossInfo.on = false;
   const gseen = new Set();
   for (const g of m.gs) {
     gseen.add(g[0]);
@@ -861,23 +861,32 @@ function doDomain() { if (!mageReady() || domCd > 0) return; send({ t: 'domain' 
 
 // ------------------------------------------------------------------ raid boss: the Storm Golem (7 moves, third person, huge health bar)
 let bossOn = false, bossL = false, bossR = false, bossLeap = 0, golemSelf = null, bossAnimSelf = null, bossHudEl = null, bossBarEl = null, bossStepSp;
-const bossCd = {}, bossInfo = { on: false, id: 0, hp: 0, max: 1, sh: 0 }, bossBeams = new Set(), bossBeamMeshes = new Map(), bossFx = [];
-const BOSS_MOVES = [['slam', 'LMB', 'Slam'], ['sweep', 'RMB', 'Sweep'], ['meteor', 'Q', 'Meteors'], ['beam', 'E', 'Beam'], ['leap', 'R', 'Leap'], ['chain', 'C', 'Chain'], ['shield', 'F', 'Shield'], ['smite', 'X', 'Smite'], ['vortex', 'G', 'Vortex'], ['nova', 'Z', 'Nova']];
+const bossCd = {}, bossInfo = { on: false, id: 0, hp: 0, max: 1, sh: 0, aw: 0 }, bossBeams = new Set(), bossBeamMeshes = new Map(), bossFx = [];
+const BOSS_MOVES = [['slam', 'LMB', 'Slam'], ['sweep', 'RMB', 'Sweep'], ['meteor', 'Q', 'Meteors'], ['beam', 'E', 'Beam'], ['leap', 'R', 'Leap'], ['chain', 'C', 'Chain'], ['shield', 'F', 'Shield'], ['smite', 'X', 'Smite'], ['vortex', 'G', 'Vortex'], ['nova', 'Z', 'Nova'], ['storm', 'T', 'Storm'], ['lance', 'Y', 'Lances'], ['quake', 'U', 'Quake'], ['rend', 'H', 'Rend']];
+const BOSS_MOVES_AW = [['slam', 'LMB', 'Slam'], ['sweep', 'RMB', 'Sweep'], ['smite', 'Q', 'Smite'], ['lance', 'E', 'Lances'], ['rend', 'R', 'Rend'], ['quake', 'C', 'Quake'], ['shield', 'F', 'Shield'], ['storm', 'X', 'Storm'], ['vortex', 'G', 'Vortex'], ['nova', 'Z', 'Nova']];
+let bossVar = '';
+const BOSS_AWAKE_ONLY = new Set(['storm', 'lance', 'quake', 'rend']), bossCdMax = {}, bossLances = new Map();
+function flashScreen(col, ms) { const d = document.createElement('div'); d.style.cssText = 'position:fixed;inset:0;z-index:50;pointer-events:none;background:' + col + ';opacity:.85;transition:opacity ' + ms + 'ms ease-out'; document.body.appendChild(d); requestAnimationFrame(() => requestAnimationFrame(() => { d.style.opacity = 0; })); setTimeout(() => d.remove(), ms + 100); }
 const STORM = 0x45e8ff;
-function ensureBossUi() {
-  if (bossHudEl) return;
-  bossHudEl = document.createElement('div'); bossHudEl.style.cssText = 'position:fixed;left:50%;bottom:112px;transform:translateX(-50%);display:none;gap:6px;z-index:20;font:700 11px system-ui,sans-serif;color:#dff8ff';
-  for (const [k, key, name] of BOSS_MOVES) {
-    const c = document.createElement('div'); c.dataset.k = k; c.style.cssText = 'position:relative;width:56px;height:54px;border-radius:8px;background:rgba(10,20,35,.78);border:1px solid #45e8ff;text-align:center;overflow:hidden';
+function buildBossCards() {
+  bossHudEl.innerHTML = '';
+  for (const [k, key, name] of (bossVar === 'aw' ? BOSS_MOVES_AW : BOSS_MOVES)) {
+    const c = document.createElement('div'); c.dataset.k = k; c.style.cssText = 'position:relative;width:52px;height:54px;border-radius:8px;background:rgba(10,20,35,.78);border:1px solid #45e8ff;text-align:center;overflow:hidden';
     c.innerHTML = '<div style="margin-top:6px;font-size:13px;color:#45e8ff">' + key + '</div><div style="margin-top:3px">' + name + '</div><div class="cdo" style="position:absolute;left:0;right:0;bottom:0;height:0;background:rgba(0,0,0,.62)"></div><div class="cdt" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:18px"></div>';
     bossHudEl.appendChild(c);
   }
+}
+function ensureBossUi() {
+  if (bossHudEl) return;
+  bossHudEl = document.createElement('div'); bossHudEl.style.cssText = 'position:fixed;left:50%;bottom:112px;transform:translateX(-50%);display:none;gap:6px;z-index:20;font:700 11px system-ui,sans-serif;color:#dff8ff';
+  buildBossCards();
   document.body.appendChild(bossHudEl);
   bossBarEl = document.createElement('div'); bossBarEl.style.cssText = 'position:fixed;left:50%;top:128px;transform:translateX(-50%);width:min(620px,70vw);display:none;z-index:19;text-align:center;font:800 13px system-ui,sans-serif;color:#dff8ff;letter-spacing:.12em;text-shadow:0 0 6px #000';
-  bossBarEl.innerHTML = '<div class="bn" style="margin-bottom:3px"></div><div style="height:20px;border:2px solid #0b1626;border-radius:6px;background:#0b1626;overflow:hidden;box-shadow:0 0 14px rgba(69,232,255,.5)"><div class="bf" style="height:100%;width:100%;background:linear-gradient(90deg,#1aa8d8,#45e8ff);transition:width .15s"></div></div><div class="bt" style="margin-top:2px;font-size:11px;opacity:.85"></div>';
+  bossBarEl.innerHTML = '<div class="bn" style="margin-bottom:3px"></div><div style="position:relative;height:20px;border:2px solid #0b1626;border-radius:6px;background:#0b1626;overflow:hidden;box-shadow:0 0 14px rgba(69,232,255,.5)"><div class="bk" style="position:absolute;left:50%;top:0;bottom:0;width:2px;background:rgba(255,255,255,.55);z-index:2"></div><div class="bf" style="height:100%;width:100%;background:linear-gradient(90deg,#1aa8d8,#45e8ff);transition:width .15s"></div></div><div class="bt" style="margin-top:2px;font-size:11px;opacity:.85"></div>';
   document.body.appendChild(bossBarEl);
 }
-function setBoss(on) {
+function setBoss(on, variant) {
+  if (on) { const nv = variant || ''; if (nv !== bossVar) { bossVar = nv; if (bossHudEl) buildBossCards(); } }
   bossOn = on; save.bossOn = on; persist(); ensureBossUi(); bossHudEl.style.display = on ? 'flex' : 'none'; $('ammo').style.display = on ? 'none' : ''; $('items').style.display = on ? 'none' : '';
   if (on) {
     mySize = BOSS.SIZE; ads = false; reloading = false; flying = false; bossL = bossR = false;
@@ -887,7 +896,8 @@ function setBoss(on) {
 }
 function doBoss(a) {
   if (!bossOn || !me.alive || !locked || phase !== 'active' || stunT > 0 || (bossCd[a] || 0) > 0) return;
-  bossCd[a] = BOSS.CD[a]; send({ t: 'boss', a });
+  if (BOSS_AWAKE_ONLY.has(a) && !(me.fl & 16384)) { notice('Unlocks when the golem awakens (50% HP)', '#ffd23f'); return; }
+  bossCd[a] = bossCdMax[a] = BOSS.CD[a] * (me.fl & 16384 ? 0.7 : 1); send({ t: 'boss', a });
   if (a === 'leap') { me.vy = 19; me.vx = -Math.sin(me.yaw) * 13; me.vz = -Math.cos(me.yaw) * 13; me.onGround = false; kbT = 1.4; bossLeap = 0.001; }
 }
 function boltFx(pts) {
@@ -906,7 +916,7 @@ function onBossFx(m) {
   const own = m.id === myId, e = own ? null : remotes.get(m.id);
   const near = (x, z, r, amt) => { const d = Math.hypot(x - me.x, z - me.z); if (d < r) shake = Math.max(shake, amt * (1 - d / r)); };
   switch (m.k) {
-    case 'slam': case 'sweep': case 'meteor': case 'beam': case 'leap': case 'chain': case 'shield': case 'smite': case 'vortex': case 'nova': { const a = { k: m.k, t0: time }; if (own) bossAnimSelf = a; else if (e) e.banim = a; if (m.k === 'shield') sfx.firework && sfx.firework(); break; }
+    case 'slam': case 'sweep': case 'meteor': case 'beam': case 'leap': case 'chain': case 'shield': case 'smite': case 'vortex': case 'nova': case 'storm': case 'lance': case 'quake': case 'rend': { const a = { k: m.k, t0: time }; if (own) bossAnimSelf = a; else if (e) e.banim = a; if (m.k === 'shield') sfx.firework && sfx.firework(); break; }
     case 'slamhit': addRing(m.x, m.y + 0.2, m.z, 18, STORM, 0.75); addRing(m.x, m.y + 0.5, m.z, 9, 0xffffff, 0.5); spawnBurst(m.x, m.y + 0.5, m.z, [0x7a8aa8, STORM, 0xffffff], 30, 10, 0.3); sfx.boom(); near(m.x, m.z, 45, 0.9); break;
     case 'sweephit': {
       const g = new THREE.Group(); g.position.set(m.x, m.y + 0.4, m.z); g.rotation.y = m.yaw + Math.PI / 2;
@@ -928,11 +938,34 @@ function onBossFx(m) {
     case 'beamoff': { bossBeams.delete(m.id); const b = bossBeamMeshes.get(m.id); if (b) b.visible = false; break; }
     case 'stomp': addRing(m.x, m.y + 0.2, m.z, 17, STORM, 0.7); addRing(m.x, m.y + 0.5, m.z, 10, 0xffffff, 0.5); addRing(m.x, m.y + 0.8, m.z, 5, 0xb36bff, 0.4); spawnBurst(m.x, m.y + 0.6, m.z, [0x7a8aa8, STORM, 0xffffff], 40, 12, 0.34); sfx.boom(); near(m.x, m.z, 65, 1.2); break;
     case 'shieldburst': addRing(m.x, m.y + 0.3, m.z, 9, 0xffffff, 0.6); addRing(m.x, m.y + 1.5, m.z, 6, 0x9aa8ff, 0.5); spawnBurst(m.x, m.y + 3, m.z, [0xffffff, 0x9aa8ff, STORM], 36, 9, 0.3); near(m.x, m.z, 30, 0.7); break;
-    case 'smite': { const g = new THREE.Group(); g.position.set(m.x, m.y + 0.12, m.z); const ring = new THREE.Mesh(new THREE.RingGeometry(0.8, 1, 36), new THREE.MeshBasicMaterial({ color: 0xffe14a, transparent: true, opacity: 0.8, side: THREE.DoubleSide, depthWrite: false })); ring.rotation.x = -Math.PI / 2; ring.scale.setScalar(4); g.add(ring); scene.add(g); bossFx.push({ m: g, t: 0, life: m.d, kind: 'fade' }); break; }
-    case 'smitehit': { const g = new THREE.Group(); const col = new THREE.Mesh(BOXGEO, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 1 })); col.scale.set(1.4, 90, 1.4); col.position.set(m.x, m.y + 45, m.z); const col2 = new THREE.Mesh(BOXGEO, new THREE.MeshBasicMaterial({ color: STORM, transparent: true, opacity: 0.5 })); col2.scale.set(4, 90, 4); col2.position.copy(col.position); g.add(col, col2); scene.add(g); bossFx.push({ m: g, t: 0, life: 0.45, kind: 'fade' }); addRing(m.x, m.y + 0.2, m.z, 5, 0xffe14a, 0.5); spawnBurst(m.x, m.y + 1, m.z, [0xffffff, STORM, 0xffe14a], 30, 11, 0.3); sfx.boom(); near(m.x, m.z, 40, 0.8); break; }
+    case 'smite': { const g = new THREE.Group(); g.position.set(m.x, m.y + 0.12, m.z); const ring = new THREE.Mesh(new THREE.RingGeometry(0.8, 1, 36), new THREE.MeshBasicMaterial({ color: 0x9ff3ff, transparent: true, opacity: 0.8, side: THREE.DoubleSide, depthWrite: false })); ring.rotation.x = -Math.PI / 2; ring.scale.setScalar(4); g.add(ring); scene.add(g); bossFx.push({ m: g, t: 0, life: m.d, kind: 'fade' }); break; }
+    case 'smitehit': { const g = new THREE.Group(); const col = new THREE.Mesh(BOXGEO, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 1 })); col.scale.set(1.4, 90, 1.4); col.position.set(m.x, m.y + 45, m.z); const col2 = new THREE.Mesh(BOXGEO, new THREE.MeshBasicMaterial({ color: STORM, transparent: true, opacity: 0.5 })); col2.scale.set(4, 90, 4); col2.position.copy(col.position); g.add(col, col2); scene.add(g); bossFx.push({ m: g, t: 0, life: 0.45, kind: 'fade' }); addRing(m.x, m.y + 0.2, m.z, 5, 0x9ff3ff, 0.5); spawnBurst(m.x, m.y + 1, m.z, [0xffffff, STORM, 0x9ff3ff], 30, 11, 0.3); sfx.boom(); near(m.x, m.z, 40, 0.8); break; }
     case 'vortexon': for (let i = 0; i < 5; i++) addRing(m.x, m.y + 0.3 + i * 0.4, m.z, 26 - i * 4, 0xb36bff, 2.0 + i * 0.1); spawnBurst(m.x, m.y + 2, m.z, [0xb36bff, STORM], 30, 6, 0.4); near(m.x, m.z, 40, 0.5); break;
     case 'vortexblast': addRing(m.x, m.y + 0.2, m.z, 26, 0xb36bff, 0.8); addRing(m.x, m.y + 0.5, m.z, 13, 0xffffff, 0.6); spawnBurst(m.x, m.y + 2, m.z, [0xb36bff, STORM, 0xffffff], 60, 16, 0.4); sfx.boom(); near(m.x, m.z, 70, 1.5); break;
     case 'novahit': { for (let i = 0; i < 12; i++) { const a = i / 12 * Math.PI * 2; boltFx([[m.x, m.y + 3, m.z], [m.x + Math.cos(a) * 32, m.y + 2, m.z + Math.sin(a) * 32]]); } addRing(m.x, m.y + 0.3, m.z, 34, STORM, 0.8); addRing(m.x, m.y + 1, m.z, 20, 0xffffff, 0.6); sfx.boom(); near(m.x, m.z, 80, 1.4); break; }
+    case 'awaken': {
+      flashScreen('rgba(200,245,255,.6)', 700); showBanner('THE GOLEM AWAKENS', 'it is far stronger now'); sfx.boom(); setTimeout(() => sfx.boom(), 250); setTimeout(() => sfx.boom(), 600);
+      for (let i = 0; i < 6; i++) { const k = i; setTimeout(() => { addRing(m.x, m.y + 0.2 + k * 0.5, m.z, 12 + k * 6, k % 2 ? 0xffffff : 0xb36bff, 0.9); spawnBurst(m.x, m.y + 3, m.z, [0xffffff, 0xb36bff, 0xffffff], 30, 14, 0.35); }, k * 180); }
+      const g = new THREE.Mesh(BOXGEO, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9 })); g.scale.set(3, 160, 3); g.position.set(m.x, m.y + 80, m.z); scene.add(g); bossFx.push({ m: g, t: 0, life: 1.4, kind: 'fade' });
+      const g2 = new THREE.Mesh(BOXGEO, new THREE.MeshBasicMaterial({ color: 0xb36bff, transparent: true, opacity: 0.5 })); g2.scale.set(6, 160, 6); g2.position.copy(g.position); scene.add(g2); bossFx.push({ m: g2, t: 0, life: 1.8, kind: 'fade' });
+      const a = { k: 'awaken', t0: time }; if (m.id === myId) bossAnimSelf = a; else { const e = remotes.get(m.id); if (e) e.banim = a; }
+      shake = Math.max(shake, 2.2); break;
+    }
+    case 'lanceon': { const old = bossLances.get(m.id); if (old) scene.remove(old.g); const g = new THREE.Group(), parts = [[], [], [], []]; scene.add(g); bossLances.set(m.id, { g, parts, t0: time + m.d, a0: m.a0, w: m.w, dur: m.dur }); sfx.boom(); break; }
+    case 'quake': {
+      shake = Math.max(shake, 0.8); flashScreen('rgba(120,230,255,.18)', 300);
+      for (let d = 0; d < 8; d++) for (let i = 0; i < 7; i++) {
+        const th = m.yaw + d * Math.PI / 4, r = 5 + i * 4.5, x = m.x - Math.sin(th) * r, z = m.z - Math.cos(th) * r;
+        setTimeout(() => {
+          for (let k = 0; k < 3; k++) { const sp = new THREE.Mesh(BOXGEO, k ? lambert(0x6a80ae) : new THREE.MeshBasicMaterial({ color: STORM, transparent: true, opacity: 0.9 })); const s = k ? 1.6 : 1.1; sp.scale.set(s, 2.5 + k * 1.6 + Math.random() * 2, s); sp.position.set(x + (k ? (Math.random() - 0.5) * 2 : 0), m.y + 1.5 + k * 0.8, z + (k ? (Math.random() - 0.5) * 2 : 0)); sp.rotation.y = Math.random() * 3; scene.add(sp); bossFx.push({ m: sp, t: 0, life: 0.5, kind: 'fade' }); }
+          spawnBurst(x, m.y + 1, z, [0x7a8aa8, STORM, 0xffffff], 8, 9, 0.28); if (i % 2 === 0) addRing(x, m.y + 0.2, z, 4.2, 0xffffff, 0.35); near(x, z, 40, 0.25);
+        }, i * 130);
+      }
+      sfx.boom(); break;
+    }
+    case 'rendout': for (let i = 0; i < 3; i++) addRing(m.x, m.y + 0.3 + i * 1.5, m.z, 5, 0xb36bff, 0.5); spawnBurst(m.x, m.y + 3, m.z, [0xb36bff, 0xffffff], 40, 12, 0.3); break;
+    case 'rendin': addRing(m.x, m.y + 0.3, m.z, 10, 0xffffff, 0.5); spawnBurst(m.x, m.y + 3, m.z, [0xffffff, 0xb36bff, 0xffffff], 40, 12, 0.3); near(m.x, m.z, 50, 0.9); sfx.boom(); if (m.id === myId) flashScreen('rgba(194,123,255,.45)', 350); break;
+    case 'rendhit': addRing(m.x, m.y + 0.2, m.z, 26, 0xffffff, 0.8); addRing(m.x, m.y + 0.5, m.z, 13, 0xffffff, 0.6); spawnBurst(m.x, m.y + 1, m.z, [0xffffff, 0xb36bff, 0xffffff], 70, 17, 0.38); sfx.boom(); near(m.x, m.z, 70, 1.6); break;
     case 'chainhit': boltFx(m.pts); sfx.boom(); break;
   }
 }
@@ -942,8 +975,8 @@ function updateBossFx(dt) {
   if (bossOn) {
     for (const c of bossHudEl.children) {
       const k = c.dataset.k, cd = Math.max(0, bossCd[k] || 0), on = k === 'shield' && me.fl & 8192;
-      c.firstChild.nextSibling.nextSibling.style.height = (cd > 0 ? cd / BOSS.CD[k] * 100 : 0) + '%';
-      c.lastChild.textContent = cd > 0 ? Math.ceil(cd) : ''; c.style.borderColor = on ? '#ffffff' : '#45e8ff'; c.style.opacity = cd > 0 ? 0.85 : 1;
+      c.firstChild.nextSibling.nextSibling.style.height = (cd > 0 ? cd / (bossCdMax[k] || BOSS.CD[k]) * 100 : 0) + '%';
+      c.lastChild.textContent = cd > 0 ? Math.ceil(cd) : ''; c.style.borderColor = on ? '#ffffff' : '#45e8ff'; c.style.opacity = BOSS_AWAKE_ONLY.has(k) && !(me.fl & 16384) ? 0.35 : cd > 0 ? 0.85 : 1; if (BOSS_AWAKE_ONLY.has(k)) { if (!(me.fl & 16384)) c.lastChild.textContent = '🔒'; c.firstChild.style.color = me.fl & 16384 ? '#ffd86b' : '#45e8ff'; }
     }
     if (locked && me.alive) { if (bossL) doBoss('slam'); if (bossR) doBoss('sweep'); }
   }
@@ -951,14 +984,14 @@ function updateBossFx(dt) {
   bossBarEl.style.display = showBar ? 'block' : 'none';
   if (showBar) {
     const info = roster.get(bossInfo.id), f = Math.max(0, bossInfo.hp / bossInfo.max);
-    bossBarEl.querySelector('.bn').textContent = '⚡ STORM GOLEM — ' + (info ? info.name : '') + (bossInfo.sh ? '  🛡 SHIELDED' : '');
-    const bf = bossBarEl.querySelector('.bf'); bf.style.width = (f * 100) + '%'; bf.style.background = bossInfo.sh ? 'linear-gradient(90deg,#9aa8ff,#ffffff)' : f < 0.3 ? 'linear-gradient(90deg,#8a2be2,#d36bff)' : 'linear-gradient(90deg,#1aa8d8,#45e8ff)';
+    bossBarEl.querySelector('.bn').textContent = (bossInfo.aw ? '☄ AWAKENED STORM GOLEM — ' : '⚡ STORM GOLEM — ') + (info ? info.name : '') + (bossInfo.sh ? '  🛡 SHIELDED' : '');
+    const bf = bossBarEl.querySelector('.bf'); bf.style.width = (f * 100) + '%'; bf.style.background = bossInfo.aw && !bossInfo.sh ? 'linear-gradient(90deg,#8a2be2,#ffd86b)' : bossInfo.sh ? 'linear-gradient(90deg,#9aa8ff,#ffffff)' : f < 0.3 ? 'linear-gradient(90deg,#8a2be2,#d36bff)' : 'linear-gradient(90deg,#1aa8d8,#45e8ff)';
     bossBarEl.querySelector('.bt').textContent = Math.ceil(bossInfo.hp) + ' / ' + bossInfo.max;
   }
   if (golemSelf) {
     const g = golemSelf.group, hs = Math.hypot(me.vx, me.vz);
     g.visible = me.alive; g.position.set(me.x, me.y, me.z); g.rotation.y = me.yaw; g.scale.setScalar(BOSS.SIZE);
-    animateGolem(golemSelf, dt, time, me.onGround ? hs : 0, bossAnimSelf, bossInfo.on && bossInfo.id === myId ? bossInfo.hp / bossInfo.max : 1, !!(me.fl & 8192));
+    animateGolem(golemSelf, dt, time, me.onGround ? hs : 0, bossAnimSelf, bossInfo.on && bossInfo.id === myId ? bossInfo.hp / bossInfo.max : 1, !!(me.fl & 8192), !!(me.fl & 16384));
     const sp = Math.sin(golemSelf.ph); if (bossStepSp !== undefined && Math.sign(sp) !== Math.sign(bossStepSp) && hs > 2 && me.onGround) { shake = Math.max(shake, 0.2); sfx.step(); } bossStepSp = sp;
   }
   if (bossLeap > 0) { bossLeap += dt; if (me.onGround && bossLeap > 0.3) { send({ t: 'boss', a: 'land' }); bossLeap = 0; kbT = 0; me.vx = me.vz = 0; } else if (bossLeap > 4) bossLeap = 0; }
@@ -975,6 +1008,22 @@ function updateBossFx(dt) {
     if (Math.random() < dt * 30) spawnBurst(ox + dx * len, oy + dy * len, oz + dz * len, [STORM, 0xffffff], 2, 5, 0.25);
     if (Math.random() < dt * 50) { const f = Math.random() * len; spawnBurst(ox + dx * f, oy + dy * f, oz + dz * f, [STORM, 0xffffff], 1, 3, 0.2); } // crackling sparks along the whole beam
   }
+  for (const [id, L] of bossLances) {
+    const tau = time - L.t0;
+    if (tau > L.dur || !(id === myId ? bossOn : remotes.has(id))) { scene.remove(L.g); bossLances.delete(id); continue; }
+    let ox, oy, oz; if (id === myId) { ox = me.x; oy = me.y + 2.4; oz = me.z; } else { const e = remotes.get(id); if (!e || !e.last) continue; ox = e.last.x; oy = e.last.y + 2.4; oz = e.last.z; }
+    const th0 = L.a0 + L.w * Math.max(0, tau), live = tau >= 0;
+    L.parts.forEach((p, i) => {
+      const th = th0 + i * Math.PI / 2, dx = -Math.sin(th), dz = -Math.cos(th), wl = rayWorld(MAP.boxes, ox, oy, oz, dx, 0, dz, 46), len = wl < 0 ? 46 : wl, nseg = Math.floor(len / 2);
+      while (p.length < 23) { const c = new THREE.Mesh(BOXGEO, new THREE.MeshBasicMaterial({ color: p.length % 2 ? 0xffffff : STORM })); scene.add(c); L.g.add(c); p.push(c); }
+      p.forEach((c, k) => { c.visible = k < nseg; if (k >= nseg) return; const f = 1.5 + k * 2, s = live ? 1.5 + Math.sin(time * 30 + k) * 0.25 : 0.35; c.scale.set(s, live ? 3.2 : 0.35, s); c.position.set(ox + dx * f, oy - 1.5, oz + dz * f); c.rotation.set(time * 3 + k, time * 4 + k, 0); });
+      if (live && Math.random() < dt * 60) { const f = Math.random() * len; spawnBurst(ox + dx * f, oy - 1.5, oz + dz * f, [STORM, 0xffffff], 1, 4, 0.22); }
+      if (live && Math.random() < dt * 10) spawnBurst(ox + dx * len, oy - 1.4, oz + dz * len, [STORM, 0xffffff], 3, 7, 0.3);
+    });
+    if (live) shake = Math.max(shake, 0.08);
+  }
+  for (const [id, e] of remotes) if ((e.fl & 4096) && (e.fl & 16384) && e.last && Math.random() < dt * 20) spawnBurst(e.last.x + (Math.random() - 0.5) * 5, e.last.y + Math.random() * 6, e.last.z + (Math.random() - 0.5) * 5, [0xffffff, 0xb36bff], 1, 1.5, 0.18);
+  if (bossOn && (me.fl & 16384) && Math.random() < dt * 20) spawnBurst(me.x + (Math.random() - 0.5) * 5, me.y + Math.random() * 6, me.z + (Math.random() - 0.5) * 5, [0xffffff, 0xb36bff], 1, 1.5, 0.18);
   for (let i = bossFx.length - 1; i >= 0; i--) {
     const f = bossFx[i]; f.t += dt;
     if (f.t >= f.life) { scene.remove(f.m); bossFx.splice(i, 1); continue; }
@@ -1499,7 +1548,7 @@ document.addEventListener('keydown', (e) => {
   if (!started) return;
   if (!me.alive) { if (!$('xhModal').classList.contains('hidden')) return; if ((e.code === 'Enter' || e.code === 'Space') && !e.repeat) { e.preventDefault(); deployNow(); } return; }
   if (!locked) return;
-  if (bossOn) { const mv = { KeyQ: 'meteor', KeyE: 'beam', KeyR: 'leap', KeyC: 'chain', KeyF: 'shield', KeyX: 'smite', KeyG: 'vortex', KeyZ: 'nova' }[e.code]; if (mv) { if (!e.repeat) doBoss(mv); return; } if (e.code === 'KeyV' || e.code === 'KeyX' || e.code === 'KeyG' || e.code === 'KeyT' || e.code === 'KeyY' || e.code === 'KeyU' || e.code === 'KeyH') return; }
+  if (bossOn) { const mv = (bossVar === 'aw' ? { KeyQ: 'smite', KeyE: 'lance', KeyR: 'rend', KeyC: 'quake', KeyF: 'shield', KeyX: 'storm', KeyG: 'vortex', KeyZ: 'nova' } : { KeyQ: 'meteor', KeyE: 'beam', KeyR: 'leap', KeyC: 'chain', KeyF: 'shield', KeyX: 'smite', KeyG: 'vortex', KeyZ: 'nova', KeyT: 'storm', KeyY: 'lance', KeyU: 'quake', KeyH: 'rend' })[e.code]; if (mv) { if (!e.repeat) doBoss(mv); return; } if (e.code === 'KeyV' || e.code === 'KeyX' || e.code === 'KeyG' || e.code === 'KeyT' || e.code === 'KeyY' || e.code === 'KeyU' || e.code === 'KeyH') return; }
   if (e.code === 'Digit1') switchTo('p');
   else if (e.code === 'Digit2') switchTo('s');
   else if (e.code === 'KeyR') startReload();
