@@ -457,12 +457,12 @@ const _maps = {};
 const CRAWL_H = 0.55;
 const _rot = (rot, u, v) => (rot === 0 ? [u, v] : rot === 1 ? [-v, u] : rot === 2 ? [-u, -v] : [v, -u]);
 // put(cx, cz, w, d, y, h, color): adds one box. Builds the 9x9 maze centred on (cx,cz); roofTop 0 = no roof (the caller supplies it)
-function crawlMaze(put, cx, cz, rot, wc, roofTop) {
+function crawlMaze(put, cx, cz, rot, wc, roofTop, closedBack) {
   const add = (u, v, w, d, y, h, c) => { const [x, z] = _rot(rot, u, v); const sw = rot % 2 ? d : w, sd = rot % 2 ? w : d; put(cx + x, cz + z, sw, sd, y, h, c); };
   if (roofTop) add(0, 0, 9, 9, CRAWL_H, roofTop - CRAWL_H, wc);
   const wl = (u0, u1, v) => { if (u1 - u0 > 0.05) add((u0 + u1) / 2, v, u1 - u0, 0.5, 0, CRAWL_H, wc); };
   // perimeter: a narrow slit (0.4 wide) at the front to get in and one at the back to get out
-  wl(-4.5, 3.3, -4.25); wl(3.7, 4.5, -4.25); wl(-4.5, 3.3, 4.25); wl(3.7, 4.5, 4.25);
+  wl(-4.5, 3.3, -4.25); wl(3.7, 4.5, -4.25); if (closedBack) wl(-4.5, 4.5, 4.25); else { wl(-4.5, 3.3, 4.25); wl(3.7, 4.5, 4.25); }
   add(-4.25, 0, 0.5, 9, 0, CRAWL_H, wc); add(4.25, 0, 0.5, 9, 0, CRAWL_H, wc);
   // dividers with alternating gaps make a snaking corridor, plus a very narrow mouse hole in the middle of each one as a shortcut
   [[-2.25, -3.5], [-0.25, 3.5], [1.75, -3.5]].forEach(([v, g]) => {
@@ -472,27 +472,73 @@ function crawlMaze(put, cx, cz, rot, wc, roofTop) {
   });
 }
 function addCrawl(map, index) {
-  const wallC = (map.boxes.find((b) => !b.g && !b.ceil && b.miny === 0 && b.maxx - b.minx > 90) || { c: 0x777777 }).c;
-  const rnd = mulberry32(index * 131 + 7), cands = [];
-  for (const x of [-41, -31, -21, -10, 0, 10, 21, 31, 41]) for (const z of [-41, -31, -21, -10, 0, 10, 21, 31, 41]) cands.push([x, z]);
+  // tunnels are carved INSIDE existing big solid blocks (no extra blocks): the block's ground floor is hollowed out into the maze, its top stays untouched
+  const rnd = mulberry32(index * 131 + 7), used = (map.crawl = map.crawl || []), cands = [];
+  for (const b of map.boxes) {
+    if (b.g || b.ceil || b.miny !== 0 || b.maxy < 1.1 || b.maxx - b.minx < 9.2 || b.maxz - b.minz < 9.2) continue;
+    for (let rot = 0; rot < 4; rot++) {
+      const alongX = rot === 0 || rot === 2, lo = (alongX ? b.minx : b.minz) + 4.5, hi = (alongX ? b.maxx : b.maxz) - 4.5;
+      for (let k = 0; k < 3; k++) {
+        const t = Math.round((lo + (hi - lo) * (k / 2)) * 2) / 2;
+        const cx = rot === 0 || rot === 2 ? t : rot === 1 ? b.maxx - 4.5 : b.minx + 4.5, cz = rot === 1 || rot === 3 ? t : rot === 0 ? b.minz + 4.5 : b.maxz - 4.5;
+        cands.push({ b, rot, cx, cz });
+      }
+    }
+  }
   for (let i = cands.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [cands[i], cands[j]] = [cands[j], cands[i]]; }
-  const used = (map.crawl = map.crawl || []);
-  const free = (cx, cz, rot) => {
-    for (const u of used) if (Math.abs(u.x - cx) < 11 && Math.abs(u.z - cz) < 11) return false;
-    for (const v of [-5, -6, 5, 6]) for (const w of [-0.6, 0, 0.6]) { const [dx, dz] = _rot(rot, 3.5 + w, v); if (embedded(cx + dx, 0, cz + dz, map.boxes, 0.05, 0.36, 0.05)) return false; } // the slit must open onto free ground at both ends
-    const x0 = cx - 4.7, x1 = cx + 4.7, z0 = cz - 4.7, z1 = cz + 4.7;
-    for (const b of map.boxes) { if (b.g || b.ceil || b.miny > 3.5 || b.maxy < 0.3) continue; if (x1 > b.minx && x0 < b.maxx && z1 > b.minz && z0 < b.maxz) return false; }
+  const ok = (c) => {
+    for (const u of used) if (Math.abs(u.x - c.cx) < 11 && Math.abs(u.z - c.cz) < 11) return false;
+    if (!map.boxes.includes(c.b)) return false;
+    for (const v of [-5, -6]) for (const w of [-0.6, 0, 0.6]) { const [dx, dz] = _rot(c.rot, 3.5 + w, v); if (embedded(c.cx + dx, 0, c.cz + dz, map.boxes, 0.05, 0.36, 0.05)) return false; } // the slit must open onto free ground
+    const x0 = c.cx - 4.7, x1 = c.cx + 4.7, z0 = c.cz - 4.7, z1 = c.cz + 4.7;
+    for (const b of map.boxes) { if (b === c.b || b.g || b.ceil || b.miny > 0.6 || b.maxy < 0.05) continue; if (x1 > b.minx && x0 < b.maxx && z1 > b.minz && z0 < b.maxz) return false; } // nothing else may poke into the hollow
     for (const h of map.holes || []) if (x1 > h.minx && x0 < h.maxx && z1 > h.minz && z0 < h.maxz) return false;
     return true;
   };
-  const put = (x, z, w, d, y, h, c) => map.boxes.push({ minx: x - w / 2, maxx: x + w / 2, miny: y, maxy: y + h, minz: z - d / 2, maxz: z + d / 2, c, g: 0, ceil: 0 });
+  const mk = (x0, x1, z0, z1, y0, y1, src) => { if (x1 - x0 > 0.02 && z1 - z0 > 0.02 && y1 - y0 > 0.02) map.boxes.push({ ...src, minx: x0, maxx: x1, minz: z0, maxz: z1, miny: y0, maxy: y1 }); };
   const want = 5 - used.length;
   let made = 0;
-  for (const [cx, cz] of cands) {
+  for (const c of cands) {
     if (made >= want) break;
-    const rot = Math.floor(rnd() * 4);
-    if (!free(cx, cz, rot)) continue;
-    crawlMaze(put, cx, cz, rot, wallC, 3); used.push({ x: cx, z: cz, rot }); made++;
+    if (!ok(c)) continue;
+    const b = c.b, R = { x0: c.cx - 4.5, x1: c.cx + 4.5, z0: c.cz - 4.5, z1: c.cz + 4.5 };
+    map.boxes.splice(map.boxes.indexOf(b), 1);
+    mk(b.minx, b.maxx, b.minz, b.maxz, CRAWL_H, b.maxy, b); // the top of the block, floating over the hollow
+    mk(b.minx, R.x0, b.minz, b.maxz, 0, CRAWL_H, b); mk(R.x1, b.maxx, b.minz, b.maxz, 0, CRAWL_H, b); // the solid ground-floor rest of the block around the hollow
+    mk(R.x0, R.x1, b.minz, R.z0, 0, CRAWL_H, b); mk(R.x0, R.x1, R.z1, b.maxz, 0, CRAWL_H, b);
+    const put = (x, z, w, d, y, h, col) => map.boxes.push({ ...b, minx: x - w / 2, maxx: x + w / 2, miny: y, maxy: y + h, minz: z - d / 2, maxz: z + d / 2, c: col });
+    crawlMaze(put, c.cx, c.cz, c.rot, b.c, 0, true); used.push({ x: c.cx, z: c.cz, rot: c.rot }); made++;
+  }
+  // maps without enough big blocks: hollow a long low corridor inside one of the thick outer walls instead, entered through a thin slit on the arena side
+  const walls = map.boxes.filter((b) => !b.g && !b.ceil && b.miny === 0 && b.maxy >= 3);
+  for (let i = walls.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [walls[i], walls[j]] = [walls[j], walls[i]]; }
+  for (const b of walls) {
+    if (made >= want) break;
+    const dx = b.maxx - b.minx, dz = b.maxz - b.minz, ax = dx > dz, t = ax ? dz : dx, L = ax ? dx : dz;
+    if (t < 1.8 || t > 3 || L < 24 || !map.boxes.includes(b)) continue;
+    const l0 = ax ? b.minx : b.minz, cc = (ax ? b.minz + b.maxz : b.minx + b.maxx) / 2, sgn = cc > 0 ? -1 : 1;
+    let carved = false;
+    for (let attempt = 0; attempt < 14 && !carved; attempt++) {
+    const p = Math.round((l0 + 8 + rnd() * (L - 16)) * 2) / 2, dir = rnd() < 0.5 ? -1 : 1, e = Math.max(l0 + 3, Math.min(l0 + L - 3, p + dir * 15)), a0 = Math.min(p - 0.5 * dir, e), a1 = Math.max(p - 0.5 * dir, e);
+    if (a1 - a0 < 12) continue;
+    const wx = (lo, hi, k0, k1) => ax ? { minx: lo, maxx: hi, minz: k0, maxz: k1 } : { minx: k0, maxx: k1, minz: lo, maxz: hi };
+    const px = ax ? p : cc + sgn * (t / 2 + 1), pz = ax ? cc + sgn * (t / 2 + 1) : p; // a point just outside the slit
+    let fine = true;
+    for (const u of used) if (Math.hypot(u.x - (ax ? p : cc), u.z - (ax ? cc : p)) < 11) fine = false;
+    for (const w of [-0.6, 0, 0.6]) for (const d of [1, 2]) { const o = ax ? [p + w, cc + sgn * (t / 2 + d)] : [cc + sgn * (t / 2 + d), p + w]; if (embedded(o[0], 0, o[1], map.boxes, 0.05, 0.36, 0.05)) fine = false; }
+    const hb = wx(a0, a1, cc - 0.8, cc + 0.8);
+    for (const o of map.boxes) { if (o === b || o.g || o.ceil || o.miny > 0.6 || o.maxy < 0.05) continue; if (hb.maxx > o.minx && hb.minx < o.maxx && hb.maxz > o.minz && hb.minz < o.maxz) fine = false; }
+    if (!fine) continue;
+    carved = true;
+    map.boxes.splice(map.boxes.indexOf(b), 1);
+    const put2 = (lo, hi, k0, k1, y0, y1) => { if (hi - lo > 0.02 && k1 - k0 > 0.02) map.boxes.push({ ...b, ...wx(lo, hi, k0, k1), miny: y0, maxy: y1 }); };
+    const k0 = ax ? b.minz : b.minx, k1 = ax ? b.maxz : b.maxx, m0 = cc - 0.5, m1 = cc + 0.5, inner0 = sgn < 0; // inner0: the arena-side skin is the low-coordinate one
+    put2(l0, l0 + L, k0, k1, CRAWL_H, b.maxy);
+    put2(l0, a0, k0, k1, 0, CRAWL_H); put2(a1, l0 + L, k0, k1, 0, CRAWL_H);
+    const sk = [[k0, m0, inner0], [m1, k1, !inner0]];
+    for (const [s0, s1, isInner] of sk) { if (isInner) { put2(a0, p - 0.2, s0, s1, 0, CRAWL_H); put2(p + 0.2, a1, s0, s1, 0, CRAWL_H); } else put2(a0, a1, s0, s1, 0, CRAWL_H); }
+    used.push({ x: ax ? p : cc, z: ax ? cc : p, rot: 0, wall: true, ax, sgn, p, cc, a0, a1, t }); made++;
+    }
   }
   map.spawns = map.spawns.filter((sp) => !used.some((u) => Math.abs(sp.x - u.x) < 6.5 && Math.abs(sp.z - u.z) < 6.5));
 }
