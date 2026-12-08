@@ -381,7 +381,7 @@ function stepGrenades(dt) {
       const t = Date.now();
       if (g.fuse > 0) {
         for (const q of players.values()) {
-          if (q === g.owner || q.state !== 'alive' || q.ug || ally(g.owner, q) || !!q.pit !== !!g.owner.pit) continue;
+          if (q === g.owner || q.boss || q.state !== 'alive' || q.ug || ally(g.owner, q) || !!q.pit !== !!g.owner.pit) continue; // the golem ignores domains
           if (Math.hypot(q.x - g.x, q.y + 0.9 - (g.y + 1), q.z - g.z) > g.r) continue;
           q.stunUntil = t + 350; if (!q.bot) send(q, { t: 'stun', ms: 350, owner: g.owner.id });
         }
@@ -1009,7 +1009,7 @@ function tick() {
           const el = Math.min(1, Math.max(0.03, (now - (me.lastSt || now)) / 1000));
           const hd = Math.hypot(nx - me.x, nz - me.z);
           let blocked = false;
-          if (!stunned) for (const g of grenades) { if (!g.dom || g.owner === me || ally(g.owner, me)) continue; const cy = g.y + 1; if (Math.hypot(nx - g.x, ny + 0.9 - cy, nz - g.z) < g.r + 0.1 && Math.hypot(me.x - g.x, me.y + 0.9 - cy, me.z - g.z) >= g.r - 0.3) blocked = true; } // the domain is a wall: nobody walks in
+          if (!stunned && !me.boss) for (const g of grenades) { if (!g.dom || g.owner === me || ally(g.owner, me)) continue; const cy = g.y + 1; if (Math.hypot(nx - g.x, ny + 0.9 - cy, nz - g.z) < g.r + 0.1 && Math.hypot(me.x - g.x, me.y + 0.9 - cy, me.z - g.z) >= g.r - 0.3) blocked = true; } // the domain is a wall: nobody walks in
           let bad = blocked || hd > (me.ely || me.plane || me.mage || me.boss ? 70 : S.MOVE.SPRINT * 1.9) * el + 1.2 || Math.abs(ny - me.y) > (me.ely || me.plane || me.mage || me.boss ? 70 : 40) * el + 1.5 || (!me.ug && S.embedded(nx, ny, nz, boxes, 0.12, (m.c ? S.CROUCH_H : (szv !== 1 ? S.P.H : 0)) * szv, hwv));
           if (!bad && hd > 0.4 && !me.ug) { // sweep the path so nobody can hop through a wall between two updates
             const n = Math.ceil(hd / 0.3);
